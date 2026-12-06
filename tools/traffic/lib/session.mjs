@@ -10,6 +10,7 @@ export const VERSION = 1;
 
 /** The socket events the proxy sends to the UI, in protocol order. */
 export const PROXY_EVENTS = [
+  "hello", // pro-xy-ws-api 1.x only: {plugin, version, protocol}
   "config",
   "request",
   "response",

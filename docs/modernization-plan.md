@@ -55,7 +55,14 @@ Forks created, NW.js app moved to `legacy/`, the traffic tools are in `tools/tra
 - **Traffic recorder:** a small Node script that connects to the current proxy and saves every socket event to a `.jsonl` file. Replaying those files lets the UI be developed and tested without a live proxy, and gives fixed test data (gzip, JSON, large bodies, binary, websockets).
 - Write the feature-parity checklist below as issues.
 
-### Phase 1: socket API (S–M)
+### Phase 1: socket API (S–M) — done
+`pro-xy-ws-api` 1.0.0 is on the `v1` branch of the fork, with 13 tests, and was checked against a real pro-xy 0.2.1. Two choices differ from the list below:
+- **The token is optional for local use and required for remote access.** Any program running as you can read `~/.pro-xyrc.json` anyway, so locally the origin check is what blocks web pages. With `allowRemoteConnect` and no token, the plugin stays local-only and logs why.
+- **socket.io 2 clients are still accepted,** so the legacy app keeps working next to the new one until the cut-over.
+
+The fixture in `tools/traffic/` is now recorded from 1.0.0 over socket.io 4.
+
+Original list:
 `pro-xy-ws-api` → 1.0:
 - socket.io 1.5 → 4.x; log4js 0.6 → 6.
 - Accept local connections only by default, with an opt-in setting for remote access.

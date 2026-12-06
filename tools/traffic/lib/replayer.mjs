@@ -14,7 +14,11 @@ export async function startReplay({file, port = 8000, host = "127.0.0.1", speed 
   const {events} = readSession(file);
   const configIndex = events.findIndex((e) => e.event === "config");
   let config = configIndex === -1 ? {} : events[configIndex].data;
-  const traffic = events.filter((e) => e.event !== "config");
+  // Sessions recorded from pro-xy-ws-api 0.1.x have no hello: answer as protocol 2 anyway,
+  // since the replay server speaks socket.io 4 like pro-xy-ws-api 1.x.
+  const recordedHello = events.find((e) => e.event === "hello")?.data;
+  const hello = {...recordedHello, plugin: "pro-xy-ws-api", version: "replay", protocol: 2};
+  const traffic = events.filter((e) => e.event !== "config" && e.event !== "hello");
   const maxId = traffic.reduce((max, e) => Math.max(max, e.data?.id ?? 0), 0);
 
   const httpServer = http.createServer();
@@ -54,6 +58,7 @@ export async function startReplay({file, port = 8000, host = "127.0.0.1", speed 
 
   io.on("connection", (socket) => {
     log(`client connected (${socket.id})`);
+    socket.emit("hello", hello);
     socket.emit("config", config);
     for (const event of CLIENT_EVENTS) {
       socket.on(event, (msg) => {

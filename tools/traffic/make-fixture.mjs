@@ -21,7 +21,7 @@ const {values} = parseArgs({
   options: {
     "proxy-dir": {type: "string"},
     out: {type: "string", short: "o"},
-    protocol: {type: "string", default: "v2"},
+    protocol: {type: "string", default: "v4"},
     help: {type: "boolean", short: "h"},
   },
 });

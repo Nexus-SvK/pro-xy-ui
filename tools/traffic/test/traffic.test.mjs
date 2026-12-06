@@ -62,15 +62,17 @@ test("the committed fixture is complete: every request has a response and both e
   }
 });
 
-test("replay serves config first, then every recorded event in order", async () => {
+test("replay serves hello and config first, then every recorded event in order", async () => {
   const {events} = readSession(fixture);
-  const traffic = events.filter((e) => e.event !== "config");
+  const traffic = events.filter((e) => e.event !== "config" && e.event !== "hello");
   const replay = await startReplay({file: fixture, port: 0, speed: 0});
   try {
-    const seen = await collect(replay.url, (s) => s.length === traffic.length + 1);
-    assert.equal(seen[0].event, "config");
+    const seen = await collect(replay.url, (s) => s.length === traffic.length + 2);
+    assert.equal(seen[0].event, "hello");
+    assert.equal(seen[0].data.protocol, 2);
+    assert.equal(seen[1].event, "config");
     assert.deepEqual(
-      seen.slice(1).map((s) => s.event),
+      seen.slice(2).map((s) => s.event),
       traffic.map((e) => e.event),
     );
     const firstChunk = seen.find((s) => s.event === "response-body-chunk");
@@ -98,12 +100,16 @@ test("a session recorded from replay round-trips to the same events", async () =
   const replay = await startReplay({file: fixture, port: 0, speed: 0});
   const out = tmpFile("roundtrip.jsonl");
   try {
-    const original = readSession(fixture).events;
+    // hello is the replay server's own (version "replay"), so compare everything else
+    const withoutHello = (events) => events.filter((e) => e.event !== "hello");
+    const original = withoutHello(readSession(fixture).events);
     const recording = startRecording({url: replay.url, out, protocol: "v4"});
     await recording.connected;
     await new Promise((r) => setTimeout(r, 500));
     await recording.stop();
-    const copy = readSession(out).events;
+    const all = readSession(out).events;
+    assert.equal(all.find((e) => e.event === "hello")?.data.version, "replay");
+    const copy = withoutHello(all);
     assert.deepEqual(
       copy.map((e) => [e.event, e.data]),
       original.map((e) => [e.event, e.data]),

@@ -23,10 +23,12 @@ function loadClient(protocol) {
  * Connects to a pro-xy socket and writes every proxy event to `out`.
  * Resolves with {stop, connected, writer}; call stop() to close the socket and the file.
  */
-export function startRecording({url, out, protocol = "v2", log = () => {}}) {
+export function startRecording({url, out, protocol = "v4", token, log = () => {}}) {
   const io = loadClient(protocol);
   const writer = new SessionWriter(out, {source: url, protocol, startedAt: new Date().toISOString()});
-  const socket = io(url, {transports: ["websocket"], reconnection: true, forceNew: true});
+  // socket.io 4 sends the token in the handshake; socket.io 2 can only send it as a query parameter
+  const auth = token ? (protocol === "v4" ? {auth: {token}} : {query: {token}}) : {};
+  const socket = io(url, {transports: ["websocket"], reconnection: true, forceNew: true, ...auth});
 
   const connected = new Promise((resolve, reject) => {
     socket.once("connect", resolve);

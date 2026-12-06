@@ -11,14 +11,15 @@ const {values} = parseArgs({
   options: {
     url: {type: "string", default: "http://localhost:8000"},
     out: {type: "string", short: "o"},
-    protocol: {type: "string", default: "v2"},
+    protocol: {type: "string", default: "v4"},
+    token: {type: "string"},
     help: {type: "boolean", short: "h"},
   },
 });
 
 if (values.help || !values.out) {
-  console.log("usage: node record.mjs --out <file.jsonl> [--url http://localhost:8000] [--protocol v2|v4]");
-  console.log("  v2 = today's pro-xy-ws-api (socket.io 1.x), v4 = the upgraded one");
+  console.log("usage: node record.mjs --out <file.jsonl> [--url http://localhost:8000] [--protocol v2|v4] [--token <token>]");
+  console.log("  v4 (default) = pro-xy-ws-api 1.x (socket.io 4), v2 = pro-xy-ws-api 0.1.x (socket.io 1.x)");
   process.exit(values.help ? 0 : 1);
 }
 
@@ -26,6 +27,7 @@ const recording = startRecording({
   url: values.url,
   out: values.out,
   protocol: values.protocol,
+  token: values.token,
   log: (msg) => console.error(`[record] ${msg}`),
 });
 
