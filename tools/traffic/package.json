@@ -1,0 +1,22 @@
+{
+  "name": "pro-xy-traffic-tools",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Record pro-xy socket traffic to JSONL files and replay them, so the UI can be built and tested without a live proxy.",
+  "type": "module",
+  "license": "ISC",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "record": "node record.mjs",
+    "replay": "node replay.mjs",
+    "fixture": "node make-fixture.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "socket.io": "^4.8.1",
+    "socket.io-client": "^4.8.1",
+    "socket.io-client-v2": "npm:socket.io-client@^2.5.0"
+  }
+}

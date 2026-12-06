@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | Shell | NW.js 0.34 (2018) | bundles an old Chromium with known security holes; ~150–300 MB RAM |
 | UI | Angular 4, rxjs 5, Material beta, SystemJS | all unmaintained; builds only with 2017-era tooling |
-| Socket API | `pro-xy-ws-api` 0.1.11 on socket.io 1.5, log4js 0.6 | 2016 protocol; listens on the proxy port with **no authentication**, so anyone who can reach the port can read all traffic, change the config or kill the proxy |
+| Socket API | `pro-xy-ws-api` 0.1.11 on socket.io 1.5, log4js 0.6 | 2016 protocol. It refuses sockets that don't arrive on a loopback address (unless `allowRemoteConnect` is set), but it has **no token and no origin check**: any web page open in your browser can connect to `localhost:<port>`, read all traffic, change the config or kill the proxy |
 | Memory | unlimited rows by default; every request keeps its raw chunks *and* its decoded text | grows without limit over a session |
 | Rendering | header getters copy objects on every access; Angular calls them on every refresh | wasted work per row |
 
@@ -47,7 +47,9 @@
 
 ## Phases
 
-### Phase 0: groundwork (S)
+### Phase 0: groundwork (S) — done
+Forks created, NW.js app moved to `legacy/`, and the traffic tools are in `tools/traffic/` with a fixture recorded from a real pro-xy. Still open: the parity checklist as GitHub issues (issues are disabled on forks by default).
+
 - **Personal forks** of `adros/pro-xy-ui` and `adros/pro-xy-ws-api` on your GitHub account. The upgraded ws-api is installed straight from the fork's git URL (`npm i -g github:<you>/pro-xy-ws-api#v1.0.0`), so nothing needs publishing to npm. Keep the original license and credit, and rename the app (for example "pro-xy-ui next") so it isn't confused with the upstream package.
 - New repo layout: `app/` (Tauri), and `legacy/` (the current NW.js app, kept until reaching feature parity).
 - **Traffic recorder:** a small Node script that connects to the current proxy and saves every socket event to a `.jsonl` file. Replaying those files lets the UI be developed and tested without a live proxy, and gives fixed test data (gzip, JSON, large bodies, binary, websockets).
@@ -56,8 +58,10 @@
 ### Phase 1: socket API (S–M)
 `pro-xy-ws-api` → 1.0:
 - socket.io 1.5 → 4.x; log4js 0.6 → 6.
-- Listen on `127.0.0.1` by default, with an opt-in setting for remote access.
-- A token read from the config file and checked on connect.
+- Accept local connections only by default, with an opt-in setting for remote access.
+- A token read from the config file and checked on connect, plus an origin check, so web pages in a browser can't connect.
+- **Fix: IPv4 connections are refused on modern Node.** The loopback check compares the socket's local address to `127.0.0.1` or `::1` exactly, but pro-xy listens on both IPv4 and IPv6, so IPv4 shows up as `::ffff:127.0.0.1`. Today only `localhost` (which resolves to `::1`) works. Found while recording in Phase 0.
+- **Fix: responses sent with `res.end(body)` are missing their body and headers**, for example pro-xy's own 502 error message. The plugin hooks `writeHead` and `write` but not `end`, and it reads headers from the deprecated `res._headers`. Use `getHeaders()` and hook `end` too.
 - A `hello` event with the protocol version, so the UI can show "proxy too old" instead of failing silently.
 - Optional server-side body cap: send at most N bytes of each body, plus a `truncated` flag.
 - Test it against the current `pro-xy` 0.2.x with the recorder from phase 0.
