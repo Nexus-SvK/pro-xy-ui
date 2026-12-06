@@ -1,0 +1,14 @@
+[package]
+name = "proxyui-core"
+version = "0.1.0"
+description = "pro-xy-ui logic that does not need a window: config file, starting pro-xy, reading its log"
+edition = "2024"
+license = "ISC"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[dev-dependencies]
+tempfile = "3"

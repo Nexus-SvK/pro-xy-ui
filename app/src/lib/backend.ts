@@ -1,0 +1,50 @@
+// Calls into the Rust side (src-tauri/src/lib.rs). Outside Tauri (a plain browser
+// during UI work, or tests) these fail with a clear message instead of crashing.
+
+import {invoke} from "@tauri-apps/api/core";
+
+export interface ConfigSummary {
+  path: string;
+  exists: boolean;
+  port: number;
+  token: string | null;
+  hasWsApi: boolean;
+  error: string | null;
+}
+
+export interface Started {
+  pid: number;
+  path: string;
+}
+
+export interface LogTail {
+  path: string;
+  lines: string[] | null;
+}
+
+export function inTauri(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  if (!inTauri()) {
+    throw new Error(`"${command}" needs the desktop app (running in a plain browser)`);
+  }
+  return invoke<T>(command, args);
+}
+
+export const backend = {
+  configSummary: () => call<ConfigSummary>("config_summary"),
+  createDefaultConfig: () => call<ConfigSummary>("create_default_config"),
+  startProxy: (proxyPath: string | null) => call<Started>("start_proxy", {proxyPath}),
+  portListening: (port: number) => call<boolean>("port_listening", {port}),
+  readLog: (lines: number) => call<LogTail>("read_log", {lines}),
+};
+
+export async function setWindowTitle(title: string): Promise<void> {
+  document.title = title;
+  if (inTauri()) {
+    const {getCurrentWindow} = await import("@tauri-apps/api/window");
+    await getCurrentWindow().setTitle(title);
+  }
+}

@@ -73,7 +73,14 @@ Original list:
 - Optional server-side body cap: send at most N bytes of each body, plus a `truncated` flag.
 - Test it against the current `pro-xy` 0.2.x with the recorder from phase 0.
 
-### Phase 2: Tauri skeleton and connection (M)
+### Phase 2: Tauri skeleton and connection (M) — built, awaiting a manual click-through
+The app is in `app/`: Tauri 2 + Svelte 5, with a Tauri-free Rust crate (`app/core`) for the config, starting pro-xy and the log. Checked so far:
+- the built app (production origin `tauri://localhost`) connects to a real pro-xy with pro-xy-ws-api 1.0 and its default access rules;
+- starting a real pro-xy works and its deprecation warnings no longer count as a failure;
+- the window, against the replay server in a browser: status, kill, title, switching to the logs on disconnect.
+
+Not yet clicked through in the native window: Start, Kill and Restart buttons, the pro-xy log view.
+
 - `create-tauri-app` with Svelte + TypeScript; Rust commands for config read/write, starting and stopping the proxy, and tailing the log.
 - **Connection** view: connect, start, kill and restart the proxy, connect to a remote proxy, status indicator.
 - **Logs** view: tail the log, with line count and refresh interval settings.
