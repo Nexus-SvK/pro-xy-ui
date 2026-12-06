@@ -48,7 +48,7 @@
 ## Phases
 
 ### Phase 0: groundwork (S) — done
-Forks created, NW.js app moved to `legacy/`, and the traffic tools are in `tools/traffic/` with a fixture recorded from a real pro-xy. Still open: the parity checklist as GitHub issues (issues are disabled on forks by default).
+Forks created, NW.js app moved to `legacy/`, the traffic tools are in `tools/traffic/` with a fixture recorded from a real pro-xy, and the parity checklist is tracked as issues #1–#15.
 
 - **Personal forks** of `adros/pro-xy-ui` and `adros/pro-xy-ws-api` on your GitHub account. The upgraded ws-api is installed straight from the fork's git URL (`npm i -g github:<you>/pro-xy-ws-api#v1.0.0`), so nothing needs publishing to npm. Keep the original license and credit, and rename the app (for example "pro-xy-ui next") so it isn't confused with the upstream package.
 - New repo layout: `app/` (Tauri), and `legacy/` (the current NW.js app, kept until reaching feature parity).
@@ -98,21 +98,23 @@ Forks created, NW.js app moved to `legacy/`, and the traffic tools are in `tools
 
 ## Feature parity checklist
 
-- [ ] Connect, start, kill and restart the proxy; connect to a remote proxy
-- [ ] Logs view
-- [ ] Request list: columns, row limit, replaced-only, URL filter, clear
-- [ ] Inspector: headers, bodies, gzip, JSON formatting, flags
-- [ ] Copy menus: request head and body
-- [ ] Find with highlight and next
-- [ ] URL replace editor
-- [ ] Delay editor
-- [ ] Auto-responder editor
-- [ ] Raw config editor + diff dialog + plugins dialog
-- [ ] Composer
-- [ ] Window title shows active replaces
-- [ ] Open config and log file from the menu
-- [ ] Update notice
-- [ ] Remembered layout (split width, columns, filters)
+Each item is a GitHub issue labeled `parity` and its phase.
+
+- [ ] #1 Connect, start, kill and restart the proxy; connect to a remote proxy
+- [ ] #2 Logs view
+- [ ] #3 Request list: columns, row limit, replaced-only, URL filter, clear
+- [ ] #4 Inspector: headers, bodies, gzip, JSON formatting, flags
+- [ ] #5 Context menu: copy, compose, replay, save as auto response
+- [ ] #6 Find with highlight and next
+- [ ] #7 URL replace editor
+- [ ] #8 Delay editor
+- [ ] #9 Auto-responder editor
+- [ ] #10 Raw config editor + diff dialog + plugins dialog
+- [ ] #11 Composer
+- [ ] #12 Window title shows active replaces
+- [ ] #13 Open config and log file from the menu
+- [ ] #14 Update notice
+- [ ] #15 Remembered layout (split width, columns, filters)
 
 ## Testing
 
