@@ -1,0 +1,16 @@
+{
+  "name": "pro-xy-ui-proxy-bundle",
+  "version": "1.0.0",
+  "private": true,
+  "description": "pro-xy and the plugins pro-xy-ui expects, shipped inside the app packages (see README.md)",
+  "license": "ISC",
+  "dependencies": {
+    "pro-xy": "0.2.1",
+    "pro-xy-auto-responder": "0.2.0",
+    "pro-xy-cookie-replace": "0.1.1",
+    "pro-xy-delay": "github:Nexus-SvK/pro-xy-delay#v1.0.0",
+    "pro-xy-header-replace": "0.1.2",
+    "pro-xy-url-replace": "github:Nexus-SvK/pro-xy-url-replace#v1.0.0",
+    "pro-xy-ws-api": "github:Nexus-SvK/pro-xy-ws-api#v1.0.0"
+  }
+}

@@ -1,0 +1,64 @@
+# Release builds: pushing a tag like v0.2.0 builds the .deb, .rpm and AppImage on
+# Ubuntu 22.04 and attaches them to a draft GitHub release, to check and publish by hand.
+# The tag must match "version" in app/src-tauri/tauri.conf.json.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag matches the app version
+        run: |
+          version=$(node -p "require('./app/src-tauri/tauri.conf.json').version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match tauri.conf.json version $version"
+            exit 1
+          fi
+
+      - name: System libraries for Tauri
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            app/package-lock.json
+            app/proxy-bundle/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+
+      - name: Install
+        working-directory: app
+        run: npm ci
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # linuxdeploy (AppImage) without FUSE
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        with:
+          projectPath: app
+          tagName: ${{ github.ref_name }}
+          releaseName: pro-xy-ui ${{ github.ref_name }}
+          releaseBody: |
+            Packages for Linux (x86_64, Ubuntu 22.04 or newer, Fedora): .deb, .rpm and AppImage.
+            pro-xy and its plugins are included; Node.js 22 or newer must be installed.
+            See the changes in the commits since the previous release.
+          releaseDraft: true
+          prerelease: false

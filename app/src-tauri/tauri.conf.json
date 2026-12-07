@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "npm run bundle-proxy && npm run build",
     "frontendDist": "../build"
   },
   "app": {
@@ -25,13 +25,35 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": [
+      "deb",
+      "rpm",
+      "appimage"
+    ],
+    "publisher": "Nexus-SvK",
+    "homepage": "https://github.com/Nexus-SvK/pro-xy-ui",
+    "category": "DeveloperTool",
+    "license": "ISC",
+    "copyright": "Copyright (c) 2016-2018 Adrian Rakovsky, 2026 Matej Kapral. ISC license.",
+    "shortDescription": "Watch and change HTTP traffic through pro-xy",
+    "longDescription": "Desktop app for pro-xy, a Node HTTP proxy for front-end development: see requests and responses, replace URLs, delay or auto-answer requests, and edit the proxy config. pro-xy and its plugins are bundled; Node.js 22 or newer must be installed.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "resources": {
+      "../proxy-bundle/node_modules/": "proxy/node_modules/"
+    },
+    "linux": {
+      "deb": {
+        "section": "devel"
+      },
+      "rpm": {
+        "release": "1"
+      }
+    }
   }
 }

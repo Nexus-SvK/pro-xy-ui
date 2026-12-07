@@ -74,4 +74,4 @@ PRO_XY_BIN=/path/to/node_modules/.bin/pro-xy npx vitest run autoResponse.real
 npm run tauri build
 ```
 
-The bundles (`.deb`, `.rpm`, AppImage) land in `target/release/bundle/`.
+This first prepares `proxy-bundle/` (pro-xy and its plugins, shipped inside the packages; see its README), then builds the `.deb`, `.rpm` and AppImage into `target/release/bundle/`. Build on Ubuntu 22.04 (or in a container) for packages that also run there: a build on a newer system needs its newer glibc. Releases are built by `.github/workflows/release.yml`.

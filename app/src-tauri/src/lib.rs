@@ -27,10 +27,48 @@ fn create_default_config() -> Result<config::ConfigSummary, String> {
     Ok(config::summarize(&home))
 }
 
-/// Starts pro-xy after checking the config, like the legacy app did.
-/// `proxy_path` overrides the PATH lookup (set in the connection settings).
+/// pro-xy shipped inside the app packages (proxy-bundle/), if this build has it.
+fn bundled_proxy(app: &tauri::AppHandle) -> Option<PathBuf> {
+    use tauri::Manager;
+    let path = app
+        .path()
+        .resource_dir()
+        .ok()?
+        .join("proxy/node_modules/pro-xy/bin/pro-xy");
+    path.is_file().then_some(path)
+}
+
+fn configured_path(proxy_path: Option<String>) -> Option<PathBuf> {
+    proxy_path
+        .filter(|p| !p.trim().is_empty())
+        .map(|p| PathBuf::from(p.trim()))
+}
+
+/// Which pro-xy Start would run, for the connection settings.
 #[tauri::command]
-async fn start_proxy(proxy_path: Option<String>) -> Result<proxy::Started, String> {
+fn which_proxy(app: tauri::AppHandle, proxy_path: Option<String>) -> Result<String, String> {
+    let bundled = bundled_proxy(&app);
+    let configured = configured_path(proxy_path);
+    let bin = proxy::find(
+        configured.as_deref(),
+        bundled.as_deref(),
+        std::env::var_os("PATH"),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(if Some(&bin) == bundled.as_ref() {
+        "the copy bundled with the app".to_owned()
+    } else {
+        bin.display().to_string()
+    })
+}
+
+/// Starts pro-xy after checking the config, like the legacy app did.
+/// `proxy_path` (connection settings) wins over the bundled pro-xy, which wins over PATH.
+#[tauri::command]
+async fn start_proxy(
+    app: tauri::AppHandle,
+    proxy_path: Option<String>,
+) -> Result<proxy::Started, String> {
     let home = home()?;
     let summary = config::summarize(&home);
     if let Some(error) = summary.error {
@@ -46,16 +84,22 @@ async fn start_proxy(proxy_path: Option<String>) -> Result<proxy::Started, Strin
             summary.path
         ));
     }
-    let configured = proxy_path
-        .filter(|p| !p.trim().is_empty())
-        .map(PathBuf::from);
-    let bin =
-        proxy::find(configured.as_deref(), std::env::var_os("PATH")).map_err(|e| e.to_string())?;
+    let configured = configured_path(proxy_path);
+    let bundled = bundled_proxy(&app);
+    let bin = proxy::find(
+        configured.as_deref(),
+        bundled.as_deref(),
+        std::env::var_os("PATH"),
+    )
+    .map_err(|e| e.to_string())?;
+    let node = proxy::find_node(std::env::var_os("PATH"), Some(&home));
     let port = summary.port;
-    tauri::async_runtime::spawn_blocking(move || proxy::start(&bin, &home, port, START_WAIT))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        proxy::start(&bin, node.as_deref(), &home, port, START_WAIT)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
 }
 
 /// Whether something accepts connections on the port: tells "pro-xy isn't running"
@@ -194,7 +238,8 @@ pub fn run() {
             open_auto_response,
             delete_auto_response,
             send_request,
-            open_in_system
+            open_in_system,
+            which_proxy
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

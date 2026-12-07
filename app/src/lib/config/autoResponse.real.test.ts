@@ -1,6 +1,6 @@
 // A saved auto response, served by a real pro-xy with pro-xy-auto-responder.
-// Skipped unless PRO_XY_BIN points to pro-xy with its plugins installed next to it:
-//   PRO_XY_BIN=~/.local/bin/pro-xy npx vitest run autoResponse.real
+// Skipped unless PRO_XY_BIN points to pro-xy's script with its plugins installed next to it:
+//   PRO_XY_BIN=proxy-bundle/node_modules/pro-xy/bin/pro-xy npx vitest run autoResponse.real
 
 import {spawn} from "node:child_process";
 import {mkdirSync, mkdtempSync, writeFileSync} from "node:fs";
@@ -59,7 +59,8 @@ describe.skipIf(!bin)("auto response with a real pro-xy", () => {
       path.join(home, ".pro-xyrc.json"),
       JSON.stringify({port, plugins: RECOMMENDED_PLUGINS, "pro-xy-auto-responder": {disabled: false, responses: [rule]}}),
     );
-    const proc = spawn(bin!, [], {env: {...process.env, HOME: home}, stdio: "ignore"});
+    // Through Node, as the app starts it: the script may lack an executable bit (npm --no-bin-links).
+    const proc = spawn(process.execPath, [bin!], {env: {...process.env, HOME: home}, stdio: "ignore"});
     try {
       for (let i = 0; i < 50; i++) {
         const up = await new Promise<boolean>((r) => net.connect(port, "127.0.0.1").on("connect", function (this: net.Socket) { this.end(); r(true); }).on("error", () => r(false)));

@@ -54,6 +54,7 @@ export const backend = {
   deleteAutoResponse: (target: string) => call<boolean>("delete_auto_response", {target}),
   sendRequest: (request: {method: string; url: string; headers: [string, string][]; body: string}, proxyUrl: string, bodyLimit: number) =>
     call<ComposedAnswer>("send_request", {request, proxyUrl, bodyLimit}),
+  whichProxy: (proxyPath: string | null) => call<string>("which_proxy", {proxyPath}),
   openInSystem: (what: "config" | "log" | "autoRespond") => call<void>("open_in_system", {what}),
   appVersion: async () => {
     const {getVersion} = await import("@tauri-apps/api/app");

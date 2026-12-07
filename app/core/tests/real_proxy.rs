@@ -28,13 +28,27 @@ fn starts_a_real_pro_xy_with_the_socket_plugin() {
     )
     .unwrap();
 
-    let found = proxy::find(Some(&bin), None).unwrap();
+    let found = proxy::find(Some(&bin), None, None).unwrap();
+    let node = proxy::find_node(std::env::var_os("PATH"), None);
     // start() runs pro-xy with HOME set to the temporary folder.
-    let started = proxy::start(&found, home.path(), port, Duration::from_secs(15)).unwrap();
+    let started = proxy::start(
+        &found,
+        node.as_deref(),
+        home.path(),
+        port,
+        Duration::from_secs(15),
+    )
+    .unwrap();
 
     assert!(proxy::is_listening(port));
     assert!(matches!(
-        proxy::start(&found, home.path(), port, Duration::from_secs(1)),
+        proxy::start(
+            &found,
+            node.as_deref(),
+            home.path(),
+            port,
+            Duration::from_secs(1)
+        ),
         Err(proxy::ProxyError::AlreadyRunning { .. })
     ));
     let log = config::log_path(home.path());
@@ -101,8 +115,16 @@ fn sends_a_composed_request_through_a_real_pro_xy() {
         format!(r#"{{"port": {port}, "plugins": ["pro-xy-url-replace", "pro-xy-ws-api"]}}"#),
     )
     .unwrap();
-    let found = proxy::find(Some(&bin), None).unwrap();
-    let started = proxy::start(&found, home.path(), port, Duration::from_secs(15)).unwrap();
+    let found = proxy::find(Some(&bin), None, None).unwrap();
+    let node = proxy::find_node(std::env::var_os("PATH"), None);
+    let started = proxy::start(
+        &found,
+        node.as_deref(),
+        home.path(),
+        port,
+        Duration::from_secs(15),
+    )
+    .unwrap();
 
     let request = proxyui_core::compose::Outgoing {
         method: "POST".into(),

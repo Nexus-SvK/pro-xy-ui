@@ -1,6 +1,6 @@
 <script lang="ts">
   import type {Controller} from "$lib/controller.svelte";
-  import {inTauri} from "$lib/backend";
+  import {backend, inTauri} from "$lib/backend";
   import {saveSettings, settings} from "$lib/settings.svelte";
 
   let {controller, onopenmenu}: {controller: Controller; onopenmenu?: (e: MouseEvent) => void} = $props();
@@ -24,6 +24,17 @@
       default:
         return "Not connected";
     }
+  });
+
+  // Which pro-xy Start would run (configured path, the bundled copy, or PATH).
+  let which: string | null = $state(null);
+  $effect(() => {
+    if (!showSettings || !inTauri()) return;
+    const path = settings.proxyPath;
+    backend.whichProxy(path || null).then(
+      (w) => (which = `Start runs ${w}.`),
+      (e) => (which = String(e)),
+    );
   });
 
   const confirmCreate = (path: string) => confirm(`Config file ${path} does not exist. Create the default config?`);
@@ -54,12 +65,13 @@
       <label>
         pro-xy executable
         <input
-          placeholder="Look up pro-xy on PATH"
+          placeholder="Empty: the bundled pro-xy, else the one on PATH"
           bind:value={settings.proxyPath}
           onchange={saveSettings}
           spellcheck="false"
         />
       </label>
+      {#if which}<p class="hint">{which}</p>{/if}
       <p class="hint">
         Config: <code>{controller.summary?.path ?? "~/.pro-xyrc.json"}</code>, port {controller.summary?.port ?? 8000}{controller
           .summary?.token

@@ -166,7 +166,15 @@ Original list:
 - App menu: open the config or log file in the system editor (Tauri opener plugin).
 - Update check: GitHub releases with the Tauri updater, replacing the npm registry check.
 
-### Phase 6: packaging and cut-over (S–M)
+### Phase 6: packaging and cut-over (S–M) — packages and workflows built; cut-over pending
+- **Packages:** `.deb`, `.rpm` and AppImage, built on Ubuntu 22.04 (glibc 2.35), so they run on Ubuntu 22.04+ and Fedora. **pro-xy and its plugins are bundled** (pinned in `app/proxy-bundle/`, 7 MB), so only Node 22+ must be installed. Deb dependencies: WebKitGTK 4.1 and GTK 3.
+- **Starting pro-xy:** the path from the connection settings, else the bundled copy, else `pro-xy` on PATH (the settings show which). Node scripts run as `node <script>` with a Node the app finds itself: PATH, nvm (newest), volta, or the usual folders. Started from the app menu, PATH doesn't include nvm's Node.
+- **GitHub Actions:** `ci.yml` runs on every push to `master` and `modernize` and on pull requests: types, Vitest, fmt, clippy, Rust tests, the traffic tools, and the tests against the bundled real pro-xy. `release.yml` builds the packages on `v*` tags into a draft release, after checking that the tag matches the app version.
+- **Checked:** all three packages built in an Ubuntu 22.04 container. The `.deb` installed on a clean Ubuntu 22.04 with Node only under `~/.nvm`; the bundled pro-xy started there with all six plugins and nothing on stderr; the installed app and the AppImage ran and connected. All CI steps passed in a clean container (the workflow itself runs once pushed).
+- **Not done:** the signed Tauri updater needs a key pair and repository secrets, which you have to create (steps in the root readme). Until then the update notice links to the release. Windows and macOS builds are not set up.
+- **Cut-over (yours):** a week of real use with both apps, then retire the NW.js app in `legacy/`.
+
+Original list:
 - Builds: `.deb` and AppImage for Ubuntu (the work laptop), `.rpm` for Fedora; Windows and macOS optional.
 - GitHub Actions: lint, tests, build on every push; release artifacts on tags.
 - **Node stays a requirement** for the proxy. The app looks for `pro-xy` on `PATH` or in a configured path, and shows the install command if it's missing. Bundling Node as a Tauri sidecar is a later option.

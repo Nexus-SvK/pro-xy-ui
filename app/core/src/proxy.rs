@@ -17,10 +17,12 @@ pub const INSTALL_HINT: &str = "npm i -g pro-xy github:Nexus-SvK/pro-xy-ws-api#v
 
 #[derive(Debug)]
 pub enum ProxyError {
-    /// No pro-xy executable at the configured path or on PATH.
+    /// No pro-xy executable at the configured path, bundled, or on PATH.
     NotFound {
         looked_in: String,
     },
+    /// pro-xy is a Node script and no Node was found.
+    NoNode,
     /// Something already accepts connections on the port.
     AlreadyRunning {
         port: u16,
@@ -47,6 +49,10 @@ impl fmt::Display for ProxyError {
                     "pro-xy was not found ({looked_in}). Install it with:\n  {INSTALL_HINT}\nor set its path in the connection settings."
                 )
             }
+            Self::NoNode => write!(
+                f,
+                "pro-xy needs Node.js 22 or newer, and none was found (looked on PATH and in nvm, volta and the usual install folders). Install Node, then start again."
+            ),
             Self::AlreadyRunning { port } => write!(
                 f,
                 "Something is already listening on port {port}; pro-xy may be running already."
@@ -88,8 +94,17 @@ fn executable_names() -> &'static [&'static str] {
     }
 }
 
-/// The configured path if given, else the first `pro-xy` on `path_env` (the PATH value).
-pub fn find(configured: Option<&Path>, path_env: Option<OsString>) -> Result<PathBuf, ProxyError> {
+/// Which pro-xy to run: the configured path if given, else the one bundled with the app
+/// (`bundled`, if it exists), else the first `pro-xy` on `path_env` (the PATH value).
+/// The bundled one comes first because it has the plugin versions this app expects.
+pub fn find(
+    configured: Option<&Path>,
+    bundled: Option<&Path>,
+    path_env: Option<OsString>,
+) -> Result<PathBuf, ProxyError> {
+    if let Some(p) = bundled.filter(|p| configured.is_none() && p.is_file()) {
+        return Ok(p.to_owned());
+    }
     if let Some(p) = configured {
         return if p.is_file() {
             Ok(p.to_owned())
@@ -113,6 +128,62 @@ pub fn find(configured: Option<&Path>, path_env: Option<OsString>) -> Result<Pat
     })
 }
 
+/// True for a script run by Node (a `#!…node` first line, or a .js/.mjs/.cjs file).
+pub fn is_node_script(path: &Path) -> bool {
+    if matches!(
+        path.extension().and_then(|e| e.to_str()),
+        Some("js" | "mjs" | "cjs")
+    ) {
+        return true;
+    }
+    let mut head = [0u8; 128];
+    let n = fs::File::open(path)
+        .and_then(|mut f| std::io::Read::read(&mut f, &mut head))
+        .unwrap_or(0);
+    let first = String::from_utf8_lossy(&head[..n]);
+    let first = first.lines().next().unwrap_or("");
+    first.starts_with("#!") && first.contains("node")
+}
+
+/// Version folders like `v22.3.0` sorted as numbers, newest last.
+fn version_key(name: &str) -> Vec<u64> {
+    name.trim_start_matches('v')
+        .split('.')
+        .map(|p| p.parse().unwrap_or(0))
+        .collect()
+}
+
+/// A Node executable: on PATH, else in nvm (newest version), volta, or the usual folders.
+/// Apps started from the desktop menu don't get the PATH that shells set up for nvm.
+pub fn find_node(path_env: Option<OsString>, home: Option<&Path>) -> Option<PathBuf> {
+    let name = if cfg!(windows) { "node.exe" } else { "node" };
+    let path_env = path_env.unwrap_or_default();
+    let mut candidates: Vec<PathBuf> = std::env::split_paths(&path_env)
+        .map(|d| d.join(name))
+        .collect();
+    if let Some(home) = home {
+        if let Ok(entries) = fs::read_dir(home.join(".nvm/versions/node")) {
+            let mut versions: Vec<_> = entries
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect();
+            versions.sort_by_key(|v| version_key(v));
+            candidates.extend(versions.iter().rev().map(|v| {
+                home.join(".nvm/versions/node")
+                    .join(v)
+                    .join("bin")
+                    .join(name)
+            }));
+        }
+        candidates.push(home.join(".volta/bin").join(name));
+        candidates.push(home.join(".local/bin").join(name));
+    }
+    for dir in ["/usr/local/bin", "/usr/bin", "/opt/homebrew/bin"] {
+        candidates.push(Path::new(dir).join(name));
+    }
+    candidates.into_iter().find(|c| c.is_file())
+}
+
 /// True when something accepts TCP connections on `port` on this machine (IPv4 or IPv6).
 pub fn is_listening(port: u16) -> bool {
     let addrs: [SocketAddr; 2] = [
@@ -127,7 +198,15 @@ pub fn is_listening(port: u16) -> bool {
 /// Starts pro-xy detached and waits up to `wait` for it to open `port`.
 /// Its stderr goes to a temp file, shown only if startup fails: pro-xy's plugins print
 /// harmless deprecation warnings there, which the legacy app reported as errors.
-pub fn start(bin: &Path, home: &Path, port: u16, wait: Duration) -> Result<Started, ProxyError> {
+/// `node` runs `bin` when it is a Node script, so the `#!/usr/bin/env node` line doesn't
+/// depend on PATH.
+pub fn start(
+    bin: &Path,
+    node: Option<&Path>,
+    home: &Path,
+    port: u16,
+    wait: Duration,
+) -> Result<Started, ProxyError> {
     if is_listening(port) {
         return Err(ProxyError::AlreadyRunning { port });
     }
@@ -135,7 +214,14 @@ pub fn start(bin: &Path, home: &Path, port: u16, wait: Duration) -> Result<Start
         std::env::temp_dir().join(format!("pro-xy-ui-start-{}-{port}.log", std::process::id()));
     let err_file = fs::File::create(&err_path).map_err(ProxyError::Spawn)?;
 
-    let mut command = Command::new(bin);
+    let mut command = if is_node_script(bin) {
+        let node = node.ok_or(ProxyError::NoNode)?;
+        let mut c = Command::new(node);
+        c.arg(bin);
+        c
+    } else {
+        Command::new(bin)
+    };
     command
         .current_dir(home)
         // pro-xy finds its config and log through HOME.
@@ -215,12 +301,21 @@ mod tests {
         let bin = script(dir.path(), "pro-xy", "exit 0");
         let path_env =
             std::env::join_paths(["/nonexistent", dir.path().to_str().unwrap()]).unwrap();
-        assert_eq!(find(None, Some(path_env)).unwrap(), bin);
+        assert_eq!(find(None, None, Some(path_env.clone())).unwrap(), bin);
         assert!(matches!(
-            find(None, Some(OsString::from("/nonexistent"))),
+            find(None, None, Some(OsString::from("/nonexistent"))),
             Err(ProxyError::NotFound { .. })
         ));
-        let err = find(Some(&dir.path().join("missing")), None).unwrap_err();
+        // The bundled one wins over PATH, but not over a configured path.
+        let bundled = script(dir.path(), "bundled-pro-xy", "exit 0");
+        assert_eq!(
+            find(None, Some(&bundled), Some(path_env.clone())).unwrap(),
+            bundled
+        );
+        assert_eq!(find(Some(&bin), Some(&bundled), None).unwrap(), bin);
+        let missing = dir.path().join("no-bundle");
+        assert_eq!(find(None, Some(&missing), Some(path_env)).unwrap(), bin);
+        let err = find(Some(&dir.path().join("missing")), None, None).unwrap_err();
         assert!(err.to_string().contains("npm i -g pro-xy"), "{err}");
     }
 
@@ -232,7 +327,7 @@ mod tests {
             "pro-xy",
             "echo 'Error: Cannot find module pro-xy-ws-api' >&2; exit 3",
         );
-        let err = start(&bin, dir.path(), free_port(), Duration::from_secs(5)).unwrap_err();
+        let err = start(&bin, None, dir.path(), free_port(), Duration::from_secs(5)).unwrap_err();
         let text = err.to_string();
         assert!(
             matches!(err, ProxyError::Exited { code: Some(3), .. }),
@@ -252,20 +347,76 @@ mod tests {
                 "echo 'DeprecationWarning: util.isArray' >&2\nexec node -e \"require('http').createServer().listen({port})\""
             ),
         );
-        let started = start(&bin, dir.path(), port, Duration::from_secs(10)).unwrap();
+        let started = start(&bin, None, dir.path(), port, Duration::from_secs(10)).unwrap();
         assert!(is_listening(port));
         assert!(matches!(
-            start(&bin, dir.path(), port, Duration::from_secs(1)),
+            start(&bin, None, dir.path(), port, Duration::from_secs(1)),
             Err(ProxyError::AlreadyRunning { .. })
         ));
         kill(started.pid);
     }
 
     #[test]
+    fn runs_node_scripts_through_the_node_it_was_given() {
+        let dir = tempfile::tempdir().unwrap();
+        let port = free_port();
+        let path = dir.path().join("pro-xy");
+        fs::write(
+            &path,
+            format!("#!/usr/bin/env node\nrequire('http').createServer().listen({port});\n"),
+        )
+        .unwrap();
+        // Not executable and no PATH: only works when started as `node <script>`.
+        assert!(is_node_script(&path));
+        assert!(matches!(
+            start(&path, None, dir.path(), port, Duration::from_secs(1)),
+            Err(ProxyError::NoNode)
+        ));
+        let node = find_node(std::env::var_os("PATH"), None).expect("tests need node on PATH");
+        let started = start(
+            &path,
+            Some(&node),
+            dir.path(),
+            port,
+            Duration::from_secs(10),
+        )
+        .unwrap();
+        assert!(is_listening(port));
+        kill(started.pid);
+        assert!(!is_node_script(&script(dir.path(), "native", "exit 0")));
+    }
+
+    #[test]
+    fn finds_the_newest_nvm_node_when_path_has_none() {
+        let home = tempfile::tempdir().unwrap();
+        for v in ["v18.20.0", "v22.3.0", "v9.11.2"] {
+            let bin = home.path().join(".nvm/versions/node").join(v).join("bin");
+            fs::create_dir_all(&bin).unwrap();
+            fs::write(bin.join("node"), "").unwrap();
+        }
+        let found = find_node(Some(OsString::from("/nonexistent")), Some(home.path())).unwrap();
+        assert!(
+            found.ends_with("v22.3.0/bin/node") || found.starts_with("/usr"),
+            "{found:?}"
+        );
+        // With no system node in the usual folders, nvm's newest is the answer.
+        if !Path::new("/usr/local/bin/node").exists() && !Path::new("/usr/bin/node").exists() {
+            assert!(found.ends_with("v22.3.0/bin/node"));
+        }
+    }
+
+    #[test]
     fn a_proxy_that_never_listens_times_out() {
         let dir = tempfile::tempdir().unwrap();
         let bin = script(dir.path(), "pro-xy", "echo stuck >&2; exec sleep 30");
-        let err = start(&bin, dir.path(), free_port(), Duration::from_millis(600)).unwrap_err();
+        let err = start(
+            &bin,
+            None,
+            dir.path(),
+            free_port(),
+            Duration::from_millis(600),
+        )
+        .unwrap_err();
         assert!(matches!(err, ProxyError::NotListening { .. }), "{err}");
         assert!(err.to_string().contains("stuck"));
     }
