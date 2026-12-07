@@ -3,8 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use proxyui_core::{config, logs, proxy};
+use proxyui_core::{auto_respond, config, logs, proxy};
 use serde::Serialize;
+use tauri_plugin_opener::OpenerExt;
 
 const START_WAIT: Duration = Duration::from_secs(8);
 
@@ -90,6 +91,34 @@ async fn read_log(lines: usize) -> Result<LogTail, String> {
     })
 }
 
+/// The default config, for the raw editor's "Load default".
+#[tauri::command]
+fn default_config() -> serde_json::Value {
+    config::default_config()
+}
+
+/// Writes a captured response to a new file in ~/.auto-respond; returns the file name to
+/// use as the rule's target (a suffix is added if the name is taken).
+#[tauri::command]
+fn save_auto_response(name: String, contents: String) -> Result<String, String> {
+    auto_respond::write_new(&home()?, &name, &contents).map_err(|e| e.to_string())
+}
+
+/// Opens a rule's response file in the system's editor, creating it empty if missing.
+#[tauri::command]
+fn open_auto_response(app: tauri::AppHandle, target: String) -> Result<(), String> {
+    let path = auto_respond::ensure_exists(&home()?, &target).map_err(|e| e.to_string())?;
+    app.opener()
+        .open_path(path.display().to_string(), None::<&str>)
+        .map_err(|e| format!("Cannot open {}: {e}", path.display()))
+}
+
+/// Deletes a rule's response file (only inside ~/.auto-respond). False if there was none.
+#[tauri::command]
+fn delete_auto_response(target: String) -> Result<bool, String> {
+    auto_respond::delete(&home()?, &target).map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -99,7 +128,11 @@ pub fn run() {
             create_default_config,
             start_proxy,
             port_listening,
-            read_log
+            read_log,
+            default_config,
+            save_auto_response,
+            open_auto_response,
+            delete_auto_response
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

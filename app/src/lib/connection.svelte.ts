@@ -35,6 +35,8 @@ export class Connection {
   url = $state("");
   hello: Hello | null = $state(null);
   config: ProxyConfig | null = $state(null);
+  /** Counts config messages; a save is confirmed when the next one arrives. */
+  configCount = $state(0);
   /** Why the last attempt failed, phrased for the user; null while connected. */
   problem: string | null = $state(null);
   /** Protocol mismatch etc.: shown while connected. */
@@ -110,6 +112,7 @@ export class Connection {
 
     socket.on("config", (config: ProxyConfig) => {
       this.config = config;
+      this.configCount++;
       this.#note("config received");
     });
 

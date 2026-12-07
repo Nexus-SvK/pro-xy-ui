@@ -8,6 +8,7 @@ The new pro-xy-ui: Tauri 2, Svelte 5 and TypeScript. It talks to pro-xy through 
 | `src/lib/connection.svelte.ts` | the socket connection: status, hello/config, traffic events, kill and config messages |
 | `src/lib/controller.svelte.ts` | start, kill, restart, connect to a remote proxy |
 | `src/lib/traffic/` | captured traffic: the store (row and body limits), body decoding (in a worker), filters, find |
+| `src/lib/config/` | config editing: plugin sections, forms, the raw editor's diff, saving through pro-xy, save as auto response |
 | `src/lib/components/` | the request list (virtualized), inspector, find bar, menus, toolbar, logs |
 | `src-tauri/` | the Tauri shell and its commands (`src/lib.rs`) |
 | `core/` | Rust logic without Tauri: config file, starting pro-xy, reading its log; builds and tests without WebKit |
@@ -61,8 +62,9 @@ npm test                               # Vitest: title, connection against real 
 npm run check                          # svelte-check / TypeScript
 cargo test -p proxyui-core             # Rust: config, starting pro-xy, log tail
 
-# Optional: start a real pro-xy (plugins installed next to it)
+# Optional: with a real pro-xy (plugins installed next to it)
 PRO_XY_BIN=/path/to/node_modules/.bin/pro-xy cargo test -p proxyui-core --test real_proxy
+PRO_XY_BIN=/path/to/node_modules/.bin/pro-xy npx vitest run autoResponse.real
 ```
 
 ## Build

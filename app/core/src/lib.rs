@@ -2,6 +2,7 @@
 //! finding and starting the pro-xy process, and reading its log. Kept free of Tauri so it
 //! builds and tests without WebKit.
 
+pub mod auto_respond;
 pub mod config;
 pub mod logs;
 pub mod proxy;

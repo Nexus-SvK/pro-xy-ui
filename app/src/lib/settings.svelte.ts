@@ -22,8 +22,13 @@ export interface Settings {
   columnWidths: Record<ColumnId, number>;
   /** Share of the window width taken by the request list. */
   splitFraction: number;
-  rightView: "inspector" | "logs";
+  rightView: RightView;
+  /** The plugins list (JSON) the user chose to keep despite the recommendation. */
+  keptPlugins: string;
 }
+
+export const RIGHT_VIEWS = ["inspector", "urlReplace", "autoResponder", "delay", "config", "logs"] as const;
+export type RightView = (typeof RIGHT_VIEWS)[number];
 
 export const DEFAULT_SETTINGS: Settings = {
   proxyPath: "",
@@ -38,6 +43,7 @@ export const DEFAULT_SETTINGS: Settings = {
   columnWidths: {...DEFAULT_WIDTHS},
   splitFraction: 0.5,
   rightView: "inspector",
+  keptPlugins: "",
 };
 
 function record<T>(defaults: Record<ColumnId, T>, saved: unknown, valid: (v: unknown) => v is T): Record<ColumnId, T> {
@@ -72,7 +78,7 @@ export function parseSettings(json: string | null): Settings {
   if (!(s.splitFraction >= 0.15 && s.splitFraction <= 0.85)) {
     s.splitFraction = DEFAULT_SETTINGS.splitFraction;
   }
-  if (s.rightView !== "inspector" && s.rightView !== "logs") {
+  if (!RIGHT_VIEWS.includes(s.rightView)) {
     s.rightView = "inspector";
   }
   return s;

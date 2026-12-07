@@ -1,17 +1,24 @@
 <script lang="ts">
   import {onMount} from "svelte";
 
-  import {setWindowTitle} from "$lib/backend";
+  import {backend, inTauri, setWindowTitle} from "$lib/backend";
+  import {autoResponseFor, cannotSave} from "$lib/config/autoResponse";
+  import {AUTO_RESPONDER_LIST, DELAY_LIST, URL_REPLACE_LIST} from "$lib/config/forms";
+  import type {ConfigChanges} from "$lib/config/raw";
+  import {ConfigSaver} from "$lib/config/saver.svelte";
+  import {AUTO_RESPONDER, addItem, readSection, setSectionDisabled} from "$lib/config/sections";
   import {copyText} from "$lib/clipboard";
   import ConnectionBar from "$lib/components/ConnectionBar.svelte";
   import ContextMenu, {type MenuItem, type MenuState} from "$lib/components/ContextMenu.svelte";
   import FindBar from "$lib/components/FindBar.svelte";
   import Inspector from "$lib/components/Inspector.svelte";
+  import ConfigList from "$lib/components/ConfigList.svelte";
   import LogsView from "$lib/components/LogsView.svelte";
+  import RawConfig from "$lib/components/RawConfig.svelte";
   import RequestList from "$lib/components/RequestList.svelte";
   import TrafficToolbar from "$lib/components/TrafficToolbar.svelte";
   import {Controller} from "$lib/controller.svelte";
-  import {saveSettings, settings} from "$lib/settings.svelte";
+  import {saveSettings, settings, type RightView} from "$lib/settings.svelte";
   import {titleFor} from "$lib/title";
   import {COLUMN_IDS, COLUMN_LABELS, DEFAULT_COLUMNS, DEFAULT_WIDTHS} from "$lib/traffic/columns";
   import {exchangeText} from "$lib/traffic/copy";
@@ -22,6 +29,16 @@
   const controller = new Controller();
   const connection = controller.connection;
   const traffic = new TrafficStore({maxRows: settings.maxRows, bodyLimit: settings.bodyLimitKb * 1024});
+  const saver = new ConfigSaver(connection);
+
+  const VIEWS: {id: RightView; label: string}[] = [
+    {id: "inspector", label: "Inspector"},
+    {id: "urlReplace", label: "URL replace"},
+    {id: "autoResponder", label: "Auto responder"},
+    {id: "delay", label: "Delay"},
+    {id: "config", label: "Config"},
+    {id: "logs", label: "Logs"},
+  ];
 
   let selected: number | null = $state(null);
   let menu: MenuState | null = $state(null);
@@ -72,6 +89,10 @@
     traffic.bodyLimit = settings.bodyLimitKb * 1024;
   });
 
+  $effect(() => {
+    saver.received(connection.configCount);
+  });
+
   // Window title lists the active URL replaces (#12).
   $effect(() => {
     void setWindowTitle(titleFor(connection.config));
@@ -84,7 +105,7 @@
     }
   });
 
-  function showView(view: "inspector" | "logs") {
+  function showView(view: RightView) {
     settings.rightView = view;
     saveSettings();
   }
@@ -102,7 +123,8 @@
 
   function copyItems(ex: Exchange): MenuItem[] {
     const finished = ex.res.state === "done";
-    const later = "Comes with the composer and auto-responder views (Phases 4 and 5)";
+    const later = "Comes with the composer (Phase 5)";
+    const why = cannotSave(ex);
     return [
       {label: "Copy URL", action: () => copy("URL", ex.url)},
       ...(ex.origUrl ? [{label: "Copy original URL", action: () => copy("original URL", ex.origUrl!)}] : []),
@@ -110,10 +132,58 @@
       {label: "Copy request body", action: () => copy("request body", bodyText(ex.req)), disabled: ex.req.state !== "done"},
       {label: "Copy response body", action: () => copy("response body", bodyText(ex.res)), disabled: !finished},
       "separator",
-      {label: "Save as auto response", action: () => flash(later), disabled: true},
+      {
+        label: why ? `Save as auto response (${why.replace(/\.$/, "").toLowerCase()})` : "Save as auto response",
+        action: () => void saveAutoResponse(ex),
+        disabled: !!why || !inTauri() || !saver.connected,
+      },
       {label: "Compose", action: () => flash(later), disabled: true},
       {label: "Replay", action: () => flash(later), disabled: true},
     ];
+  }
+
+  /** Writes the response body to ~/.auto-respond and adds a rule that answers this URL with it. */
+  async function saveAutoResponse(ex: Exchange) {
+    const {rule, fileName, body} = autoResponseFor(ex);
+    try {
+      const target = await backend.saveAutoResponse(fileName, body);
+      const section = readSection(connection.config, AUTO_RESPONDER);
+      const saved = saver.apply((c) => {
+        const next = addItem(c, AUTO_RESPONDER, {...rule, target}, 0);
+        // A new section starts switched on; an existing one keeps its switch.
+        return section.missing ? setSectionDisabled(next, AUTO_RESPONDER, false) : next;
+      });
+      if (saved) {
+        showView("autoResponder");
+        flash(section.disabled ? `Saved ${target}; auto responder is switched off` : `Saved ${target}`);
+      }
+    } catch (e) {
+      flash(`Could not save: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+
+  function openFile(target: string) {
+    backend.openAutoResponse(target).catch((e) => flash(String(e)));
+  }
+
+  async function deleteFile(target: string): Promise<string | null> {
+    try {
+      return (await backend.deleteAutoResponse(target)) ? `Deleted the file ${target}.` : `There was no file ${target}.`;
+    } catch (e) {
+      return String(e);
+    }
+  }
+
+  function showMenu(e: MouseEvent, items: MenuItem[]) {
+    menu = {x: e.clientX, y: e.clientY, items};
+  }
+
+  function onConfigSaved(changes: ConfigChanges, restart: boolean) {
+    if (restart) {
+      void controller.restart(() => false);
+    } else if (changes.port) {
+      void controller.followPortChange();
+    }
   }
 
   function headerMenu(e: MouseEvent) {
@@ -234,8 +304,9 @@
 
     <section class="right" aria-label="Details">
       <nav class="tabs" aria-label="Views">
-        <button aria-pressed={settings.rightView === "inspector"} onclick={() => showView("inspector")}>Inspector</button>
-        <button aria-pressed={settings.rightView === "logs"} onclick={() => showView("logs")}>Logs</button>
+        {#each VIEWS as v (v.id)}
+          <button aria-pressed={settings.rightView === v.id} onclick={() => showView(v.id)}>{v.label}</button>
+        {/each}
         <span class="spacer"></span>
         {#if notice}<span class="notice" role="status">{notice}</span>{/if}
       </nav>
@@ -255,9 +326,27 @@
               oncontextmenu={(e) => current && (menu = {x: e.clientX, y: e.clientY, items: copyItems(current)})}
             />
           </div>
-        {:else}
+        {:else if settings.rightView === "urlReplace"}
+          <ConfigList schema={URL_REPLACE_LIST} config={connection.config} {saver} {showMenu} />
+        {:else if settings.rightView === "autoResponder"}
+          <ConfigList
+            schema={AUTO_RESPONDER_LIST}
+            config={connection.config}
+            {saver}
+            {showMenu}
+            fileKey="target"
+            onopenfile={inTauri() ? openFile : undefined}
+            ondeletefile={inTauri() ? deleteFile : undefined}
+          />
+        {:else if settings.rightView === "delay"}
+          <ConfigList schema={DELAY_LIST} config={connection.config} {saver} {showMenu} />
+        {:else if settings.rightView === "logs"}
           <LogsView {connection} />
         {/if}
+        <!-- Kept mounted while hidden, so unsaved edits survive switching tabs. -->
+        <div class="keep" hidden={settings.rightView !== "config"}>
+          <RawConfig config={connection.config} {saver} canRestart={inTauri() && !controller.remote} onsaved={onConfigSaved} />
+        </div>
       </div>
     </section>
   </div>
@@ -318,6 +407,11 @@
   :global(button.ghost) {
     background: transparent;
   }
+  :global(button.primary) {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
   :global(input) {
     font: inherit;
     padding: 0.25rem 0.4rem;
@@ -337,6 +431,7 @@
   .tabs {
     display: flex;
     flex: none;
+    flex-wrap: wrap;
     gap: 0.25rem;
     padding: 0.4rem 0.75rem 0;
     border-bottom: 1px solid var(--border);
@@ -388,6 +483,13 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
+  }
+  .keep {
+    flex: 1;
+    min-height: 0;
+  }
+  .keep[hidden] {
+    display: none;
   }
   .inspector-wrap {
     flex: 1;

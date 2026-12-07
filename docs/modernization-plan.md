@@ -124,7 +124,28 @@ Original list:
 - **Find** in the inspector, replacing the rangy library with a modern text search plus highlight.
 - **Done when:** a recorded session of 10,000 requests scrolls smoothly and stays under the memory target.
 
-### Phase 4: configuration (M)
+### Phase 4: configuration (M) — built, awaiting a click-through in the native window
+New tabs next to the inspector: **URL replace**, **Auto responder**, **Delay** and **Config**. Code: `app/src/lib/config/` and `app/src/lib/components/ConfigList.svelte`, `RawConfig.svelte`.
+
+What they do:
+- **The three lists** switch the section and each rule on and off, like the legacy views. New: add, edit, duplicate, reorder (right-click; order matters for URL replace and the auto responder) and delete with Undo. The form checks regular expressions, numbers and header JSON before saving.
+- **Every change is sent to pro-xy as the whole config** (`configreplace`), built on the latest config, and counts as saved only when pro-xy sends it back. If pro-xy doesn't confirm within 4 seconds, the view says so.
+- **Auto responder:** the target file opens in the system editor (created empty if missing, as before). "Delete with response file" only deletes inside `~/.auto-respond`; files kept elsewhere are left alone.
+- **Save as auto response** (traffic menu) writes the decoded body to `~/.auto-respond` (never overwriting an existing file) and adds a rule matching exactly that URL and method. It drops transfer headers (`content-length`, `content-encoding`, `transfer-encoding`…), since the saved body is decoded. The new rule goes **first**, so it wins over broader rules. Binary or cut bodies can't be saved: the app doesn't have them in full. As in the legacy app, a JSON body is saved formatted.
+- **Config:** the whole config as JSON, with the error position for invalid JSON. **Save shows a diff first** (the legacy app had it as a separate button). If plugins changed, it offers to restart pro-xy, since plugins load only at start. If the port changed, the app follows pro-xy to the new port. If the config changes elsewhere while you edit, a banner says so. Unsaved edits survive switching tabs.
+- **Plugins check:** a banner, not a pop-up at start as before, when the plugins differ from the recommended list. "Compare…" shows both lists and offers "Use recommended" (with a restart), or "Keep mine", which is remembered.
+
+Checked: 21 new tests, including the saver against the replay server. An optional test checks that a real pro-xy with pro-xy-auto-responder serves a saved response with the right status, body and headers (passes). In a browser against the replay server: add with validation, toggle, delete and undo, the window title following the replaces, the diff before saving, the outside-change banner and the plugins dialog.
+
+Found and fixed while testing:
+- The dialog started on its close button, so typing went into the wrong fields.
+- Switching tabs threw away unsaved edits in the Config tab.
+
+Not yet checked in the native window: Save as auto response, opening and deleting response files, restarting after a plugins change, following a port change.
+
+Also done: the `ws` package (used by socket.io) is now 8.23.1 everywhere, for a memory-exhaustion advisory (GHSA-37g9-w4hg-h9qr). Your installed pro-xy already had it. `npm audit` still lists SvelteKit advisories; they concern server features this static app doesn't use, and fixing them needs SvelteKit 3.
+
+Original list:
 - Views for **URL replace**, **delay** and **auto-responder**, using the same list editor as today's shared list base.
 - **Raw config editor** with the diff dialog before saving (`diff` v5+) and the **plugins** dialog.
 - Header and cookie replace are edited in the raw config today; keep that, or add small views if wanted.
@@ -148,12 +169,12 @@ Each item is a GitHub issue labeled `parity` and its phase.
 - [ ] #2 Logs view
 - [ ] #3 Request list (built, Phase 3): columns, row limit, replaced-only, URL filter, clear
 - [ ] #4 Inspector (built, Phase 3): headers, bodies, gzip, JSON formatting, flags
-- [ ] #5 Context menu: copy, compose, replay, save as auto response (copy built in Phase 3; the rest comes with Phases 4 and 5)
+- [ ] #5 Context menu: copy, compose, replay, save as auto response (copy built in Phase 3, save as auto response in Phase 4; compose and replay come with Phase 5)
 - [ ] #6 Find with highlight and next (built, Phase 3)
-- [ ] #7 URL replace editor
-- [ ] #8 Delay editor
-- [ ] #9 Auto-responder editor
-- [ ] #10 Raw config editor + diff dialog + plugins dialog
+- [ ] #7 URL replace editor (built, Phase 4)
+- [ ] #8 Delay editor (built, Phase 4)
+- [ ] #9 Auto-responder editor (built, Phase 4)
+- [ ] #10 Raw config editor + diff dialog + plugins dialog (built, Phase 4)
 - [ ] #11 Composer
 - [ ] #12 Window title shows active replaces
 - [ ] #13 Open config and log file from the menu

@@ -39,7 +39,22 @@ export const backend = {
   startProxy: (proxyPath: string | null) => call<Started>("start_proxy", {proxyPath}),
   portListening: (port: number) => call<boolean>("port_listening", {port}),
   readLog: (lines: number) => call<LogTail>("read_log", {lines}),
+  defaultConfig: () => call<Record<string, unknown>>("default_config"),
+  /** Returns the file name used (a suffix is added if the name is taken). */
+  saveAutoResponse: (name: string, contents: string) => call<string>("save_auto_response", {name, contents}),
+  openAutoResponse: (target: string) => call<void>("open_auto_response", {target}),
+  deleteAutoResponse: (target: string) => call<boolean>("delete_auto_response", {target}),
 };
+
+/** Opens a web page in the system browser (in a plain browser: a new tab). */
+export async function openUrl(url: string): Promise<void> {
+  if (inTauri()) {
+    const {openUrl} = await import("@tauri-apps/plugin-opener");
+    await openUrl(url);
+  } else {
+    window.open(url, "_blank", "noopener");
+  }
+}
 
 export async function setWindowTitle(title: string): Promise<void> {
   document.title = title;

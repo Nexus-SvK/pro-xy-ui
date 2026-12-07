@@ -101,6 +101,18 @@ export class Controller {
     });
   }
 
+  /** After the port changed in the config: pro-xy moves by itself, so follow it there. */
+  async followPortChange(): Promise<void> {
+    if (!inTauri() || this.remote) {
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 800));
+    await this.refreshSummary();
+    if (this.connection.url !== this.localUrl()) {
+      this.connectLocal();
+    }
+  }
+
   restart(confirmCreate: (path: string) => boolean): Promise<void> {
     return this.#run("Restarting pro-xy…", async () => {
       if (this.connection.kill()) {
