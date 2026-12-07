@@ -182,23 +182,23 @@ Original list:
 
 ## Feature parity checklist
 
-Each item is a GitHub issue labeled `parity` and its phase.
+Each item was a GitHub issue labeled `parity`; all were closed with the v0.1.0 release. Still to do: a click-through in the native window (only Start was checked there).
 
-- [ ] #1 Connect, start, kill and restart the proxy; connect to a remote proxy
-- [ ] #2 Logs view
-- [ ] #3 Request list (built, Phase 3): columns, row limit, replaced-only, URL filter, clear
-- [ ] #4 Inspector (built, Phase 3): headers, bodies, gzip, JSON formatting, flags
-- [ ] #5 Context menu: copy, compose, replay, save as auto response (built across Phases 3–5)
-- [ ] #6 Find with highlight and next (built, Phase 3)
-- [ ] #7 URL replace editor (built, Phase 4)
-- [ ] #8 Delay editor (built, Phase 4)
-- [ ] #9 Auto-responder editor (built, Phase 4)
-- [ ] #10 Raw config editor + diff dialog + plugins dialog (built, Phase 4)
-- [ ] #11 Composer (built, Phase 5)
-- [ ] #12 Window title shows active replaces
-- [ ] #13 Open config and log file from the menu (built, Phase 5)
-- [ ] #14 Update notice (built, Phase 5; quiet until the fork publishes releases)
-- [ ] #15 Remembered layout (split width, columns, filters) (built, Phase 3)
+- [x] #1 Connect, start, kill and restart the proxy; connect to a remote proxy
+- [x] #2 Logs view
+- [x] #3 Request list: columns, row limit, replaced-only, URL filter, clear
+- [x] #4 Inspector: headers, bodies, gzip, JSON formatting, flags
+- [x] #5 Context menu: copy, compose, replay, save as auto response
+- [x] #6 Find with highlight and next
+- [x] #7 URL replace editor
+- [x] #8 Delay editor
+- [x] #9 Auto-responder editor
+- [x] #10 Raw config editor + diff dialog + plugins dialog
+- [x] #11 Composer
+- [x] #12 Window title shows active replaces
+- [x] #13 Open config and log file from the menu
+- [x] #14 Update notice
+- [x] #15 Remembered layout (split width, columns, filters)
 
 ## Testing
 
