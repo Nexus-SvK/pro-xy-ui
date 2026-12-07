@@ -25,9 +25,15 @@ export interface Settings {
   rightView: RightView;
   /** The plugins list (JSON) the user chose to keep despite the recommendation. */
   keptPlugins: string;
+  /** The composer's text, kept between runs. */
+  composerText: string;
+  checkUpdates: boolean;
+  lastUpdateCheck: number;
+  /** A release the user dismissed the notice for. */
+  dismissedVersion: string;
 }
 
-export const RIGHT_VIEWS = ["inspector", "urlReplace", "autoResponder", "delay", "config", "logs"] as const;
+export const RIGHT_VIEWS = ["inspector", "composer", "urlReplace", "autoResponder", "delay", "config", "logs"] as const;
 export type RightView = (typeof RIGHT_VIEWS)[number];
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -44,6 +50,10 @@ export const DEFAULT_SETTINGS: Settings = {
   splitFraction: 0.5,
   rightView: "inspector",
   keptPlugins: "",
+  composerText: "",
+  checkUpdates: true,
+  lastUpdateCheck: 0,
+  dismissedVersion: "",
 };
 
 function record<T>(defaults: Record<ColumnId, T>, saved: unknown, valid: (v: unknown) => v is T): Record<ColumnId, T> {

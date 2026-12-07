@@ -1,8 +1,10 @@
 <script lang="ts">
   import {onMount} from "svelte";
 
-  import {backend, inTauri, setWindowTitle} from "$lib/backend";
+  import {backend, inTauri, openUrl, setWindowTitle} from "$lib/backend";
+  import {cannotReplay, composerText, replayRequest} from "$lib/compose/request";
   import {autoResponseFor, cannotSave} from "$lib/config/autoResponse";
+  import {CHECK_EVERY_MS, checkForUpdate, type Release} from "$lib/update";
   import {AUTO_RESPONDER_LIST, DELAY_LIST, URL_REPLACE_LIST} from "$lib/config/forms";
   import type {ConfigChanges} from "$lib/config/raw";
   import {ConfigSaver} from "$lib/config/saver.svelte";
@@ -12,6 +14,7 @@
   import ContextMenu, {type MenuItem, type MenuState} from "$lib/components/ContextMenu.svelte";
   import FindBar from "$lib/components/FindBar.svelte";
   import Inspector from "$lib/components/Inspector.svelte";
+  import Composer from "$lib/components/Composer.svelte";
   import ConfigList from "$lib/components/ConfigList.svelte";
   import LogsView from "$lib/components/LogsView.svelte";
   import RawConfig from "$lib/components/RawConfig.svelte";
@@ -33,6 +36,7 @@
 
   const VIEWS: {id: RightView; label: string}[] = [
     {id: "inspector", label: "Inspector"},
+    {id: "composer", label: "Composer"},
     {id: "urlReplace", label: "URL replace"},
     {id: "autoResponder", label: "Auto responder"},
     {id: "delay", label: "Delay"},
@@ -42,6 +46,7 @@
 
   let selected: number | null = $state(null);
   let menu: MenuState | null = $state(null);
+  let update: Release | null = $state(null);
   let notice: string | null = $state(null);
 
   let findOpen = $state(false);
@@ -76,6 +81,7 @@
     }
     const detach = traffic.attach(connection);
     void controller.init();
+    void checkUpdates();
     return () => {
       detach();
       connection.disconnect();
@@ -123,8 +129,8 @@
 
   function copyItems(ex: Exchange): MenuItem[] {
     const finished = ex.res.state === "done";
-    const later = "Comes with the composer (Phase 5)";
     const why = cannotSave(ex);
+    const noReplay = cannotReplay(ex);
     return [
       {label: "Copy URL", action: () => copy("URL", ex.url)},
       ...(ex.origUrl ? [{label: "Copy original URL", action: () => copy("original URL", ex.origUrl!)}] : []),
@@ -137,9 +143,66 @@
         action: () => void saveAutoResponse(ex),
         disabled: !!why || !inTauri() || !saver.connected,
       },
-      {label: "Compose", action: () => flash(later), disabled: true},
-      {label: "Replay", action: () => flash(later), disabled: true},
+      {label: "Compose", action: () => compose(ex), disabled: ex.req.state !== "done"},
+      {
+        label: noReplay ? `Replay (${noReplay.replace(/\.$/, "").toLowerCase()})` : "Replay",
+        action: () => void replay(ex),
+        disabled: !!noReplay || !inTauri() || !connection.connected,
+      },
     ];
+  }
+
+  function compose(ex: Exchange) {
+    settings.composerText = composerText(ex);
+    saveSettings();
+    showView("composer");
+  }
+
+  /** Sends the captured request again through pro-xy; it shows up as a new row. */
+  async function replay(ex: Exchange) {
+    const proxy = controller.proxyUrl();
+    if (!proxy) return;
+    try {
+      const answer = await backend.sendRequest(replayRequest(ex), proxy, settings.bodyLimitKb * 1024);
+      flash(`Replayed: ${answer.status} in ${answer.millis} ms`);
+    } catch (e) {
+      flash(`Replay failed: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+
+  function openMenu(e: MouseEvent) {
+    const open = (what: "config" | "log" | "autoRespond") => () => backend.openInSystem(what).catch((err) => flash(String(err)));
+    const desktop = inTauri();
+    showMenu(e, [
+      {label: "Config file (in the system editor)", action: open("config"), disabled: !desktop},
+      {label: "Log file (in the system editor)", action: open("log"), disabled: !desktop},
+      {label: "Auto-response files folder", action: open("autoRespond"), disabled: !desktop},
+    ]);
+  }
+
+  /** Once a day, if enabled: is there a newer release on GitHub? (#14) */
+  async function checkUpdates() {
+    if (!inTauri() || !settings.checkUpdates || Date.now() - settings.lastUpdateCheck < CHECK_EVERY_MS) {
+      return;
+    }
+    try {
+      const found = await checkForUpdate(await backend.appVersion());
+      settings.lastUpdateCheck = Date.now();
+      saveSettings();
+      if (found && found.version !== settings.dismissedVersion) {
+        update = found;
+      }
+    } catch {
+      // Offline or rate-limited: try again next start.
+    }
+  }
+
+  function dismissUpdate() {
+    if (update) {
+      settings.dismissedVersion = update.version;
+      saveSettings();
+    }
+    update = null;
   }
 
   /** Writes the response body to ~/.auto-respond and adds a rule that answers this URL with it. */
@@ -270,7 +333,14 @@
 <svelte:window onkeydown={onWindowKey} />
 
 <div class="app">
-  <ConnectionBar {controller} />
+  <ConnectionBar {controller} onopenmenu={openMenu} />
+  {#if update}
+    <div class="update" role="status">
+      pro-xy-ui {update.version} is available.
+      <button class="ghost link" onclick={() => update && openUrl(update.url)}>Release notes</button>
+      <button class="ghost link" onclick={dismissUpdate}>Dismiss</button>
+    </div>
+  {/if}
 
   <div class="split" bind:this={split}>
     <section class="left" style:flex-basis="{fraction * 100}%" aria-label="Traffic">
@@ -326,6 +396,8 @@
               oncontextmenu={(e) => current && (menu = {x: e.clientX, y: e.clientY, items: copyItems(current)})}
             />
           </div>
+        {:else if settings.rightView === "composer"}
+          <Composer proxyUrl={controller.proxyUrl()} bodyLimit={settings.bodyLimitKb * 1024} />
         {:else if settings.rightView === "urlReplace"}
           <ConfigList schema={URL_REPLACE_LIST} config={connection.config} {saver} {showMenu} />
         {:else if settings.rightView === "autoResponder"}
@@ -483,6 +555,20 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
+  }
+  .update {
+    display: flex;
+    gap: 0.6rem;
+    align-items: center;
+    padding: 0.3rem 0.75rem;
+    background: var(--info-bg);
+    font-size: 13px;
+  }
+  .update .link {
+    border: none;
+    padding: 0;
+    color: var(--accent);
+    text-decoration: underline;
   }
   .keep {
     flex: 1;

@@ -150,7 +150,18 @@ Original list:
 - **Raw config editor** with the diff dialog before saving (`diff` v5+) and the **plugins** dialog.
 - Header and cookie replace are edited in the raw config today; keep that, or add small views if wanted.
 
-### Phase 5: composer and extras (S–M)
+### Phase 5: composer and extras (S–M) — built, awaiting a click-through in the native window
+- **Composer tab:** the legacy text format (`METHOD URL`, headers, blank line, body), kept between runs, with parse errors by line. Send (Ctrl+Enter) goes from Rust (`reqwest`) through pro-xy, so the request also shows in the list. The composer shows the response: status, time, headers, and the body decoded like in the inspector. Only `http://` URLs, as before: pro-xy doesn't tunnel HTTPS. Redirects are shown, not followed.
+- **Compose** (traffic menu) opens it prefilled with the captured request. It uses the original URL when pro-xy replaced it, and leaves out headers the client sets itself (`host`, `content-length`, `connection`…), since a captured Host would be wrong once the URL is edited.
+- **Replay** (traffic menu) sends the captured request again at once; the result shows as a new row and a short notice. Like the legacy app, a JSON body goes out as shown (formatted). Binary and cut request bodies can't be replayed.
+- **Open ▾** in the top bar: the config file, the log file and the auto-response folder in the system's apps (the legacy right-click "Open" menu).
+- **Update notice:** once a day, the app asks GitHub for the latest release of the fork and shows a dismissible banner if it's newer. It can be switched off in the connection settings. There are no releases yet, so it stays quiet; the full Tauri updater (signed downloads) belongs with the packaging in Phase 6.
+
+Checked: 12 new tests; Rust tests with a stand-in proxy; and, against a real pro-xy, a composed POST reaching the target server with its body and the answer coming back. In a browser: Compose prefill, parse errors, the Open menu. Fixed on the way: starting pro-xy now sets HOME on the process itself instead of relying on the inherited one (two tests changing HOME at once made one fail).
+
+Not yet checked in the native window: sending and replaying, the Open menu, the update banner.
+
+Original list:
 - **Composer:** edit and send a request, prefilled from a captured one. Send it from Rust with `reqwest` through the proxy. That replaces today's hack of switching NW.js's own proxy setting.
 - App menu: open the config or log file in the system editor (Tauri opener plugin).
 - Update check: GitHub releases with the Tauri updater, replacing the npm registry check.
@@ -169,16 +180,16 @@ Each item is a GitHub issue labeled `parity` and its phase.
 - [ ] #2 Logs view
 - [ ] #3 Request list (built, Phase 3): columns, row limit, replaced-only, URL filter, clear
 - [ ] #4 Inspector (built, Phase 3): headers, bodies, gzip, JSON formatting, flags
-- [ ] #5 Context menu: copy, compose, replay, save as auto response (copy built in Phase 3, save as auto response in Phase 4; compose and replay come with Phase 5)
+- [ ] #5 Context menu: copy, compose, replay, save as auto response (built across Phases 3–5)
 - [ ] #6 Find with highlight and next (built, Phase 3)
 - [ ] #7 URL replace editor (built, Phase 4)
 - [ ] #8 Delay editor (built, Phase 4)
 - [ ] #9 Auto-responder editor (built, Phase 4)
 - [ ] #10 Raw config editor + diff dialog + plugins dialog (built, Phase 4)
-- [ ] #11 Composer
+- [ ] #11 Composer (built, Phase 5)
 - [ ] #12 Window title shows active replaces
-- [ ] #13 Open config and log file from the menu
-- [ ] #14 Update notice
+- [ ] #13 Open config and log file from the menu (built, Phase 5)
+- [ ] #14 Update notice (built, Phase 5; quiet until the fork publishes releases)
 - [ ] #15 Remembered layout (split width, columns, filters) (built, Phase 3)
 
 ## Testing

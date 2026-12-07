@@ -138,6 +138,8 @@ pub fn start(bin: &Path, home: &Path, port: u16, wait: Duration) -> Result<Start
     let mut command = Command::new(bin);
     command
         .current_dir(home)
+        // pro-xy finds its config and log through HOME.
+        .env("HOME", home)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(err_file);

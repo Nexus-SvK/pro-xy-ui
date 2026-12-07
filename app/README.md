@@ -9,9 +9,10 @@ The new pro-xy-ui: Tauri 2, Svelte 5 and TypeScript. It talks to pro-xy through 
 | `src/lib/controller.svelte.ts` | start, kill, restart, connect to a remote proxy |
 | `src/lib/traffic/` | captured traffic: the store (row and body limits), body decoding (in a worker), filters, find |
 | `src/lib/config/` | config editing: plugin sections, forms, the raw editor's diff, saving through pro-xy, save as auto response |
+| `src/lib/compose/` | the composer's request format, compose and replay from captured requests |
 | `src/lib/components/` | the request list (virtualized), inspector, find bar, menus, toolbar, logs |
 | `src-tauri/` | the Tauri shell and its commands (`src/lib.rs`) |
-| `core/` | Rust logic without Tauri: config file, starting pro-xy, reading its log; builds and tests without WebKit |
+| `core/` | Rust logic without Tauri: config file, starting pro-xy, reading its log, auto-response files, sending requests through pro-xy; builds and tests without WebKit |
 
 ## Prerequisites
 

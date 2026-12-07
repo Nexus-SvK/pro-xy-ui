@@ -3,7 +3,7 @@
   import {inTauri} from "$lib/backend";
   import {saveSettings, settings} from "$lib/settings.svelte";
 
-  let {controller}: {controller: Controller} = $props();
+  let {controller, onopenmenu}: {controller: Controller; onopenmenu?: (e: MouseEvent) => void} = $props();
   const connection = $derived(controller.connection);
 
   let showSettings = $state(false);
@@ -42,6 +42,9 @@
     {/if}
     <button onclick={() => controller.kill()} disabled={!!controller.busy || !connection.connected}>Kill</button>
     <button class="ghost" aria-expanded={showSettings} onclick={() => (showSettings = !showSettings)}>Connection…</button>
+    {#if onopenmenu}
+      <button class="ghost" aria-haspopup="menu" onclick={(e) => onopenmenu(e)} title="Open the config file, the log or the response files">Open ▾</button>
+    {/if}
   </span>
 </header>
 
@@ -84,6 +87,12 @@
         <button type="button" class="ghost" onclick={() => controller.connectLocal()}>Back to local</button>
       {/if}
     </form>
+    {#if inTauri()}
+      <label class="check">
+        <input type="checkbox" bind:checked={settings.checkUpdates} onchange={saveSettings} />
+        Check GitHub for new versions of pro-xy-ui (once a day)
+      </label>
+    {/if}
   </section>
 {/if}
 
@@ -164,6 +173,12 @@
   }
   .remote label {
     flex: 1 1 12rem;
+  }
+  .check {
+    display: flex;
+    gap: 0.35rem;
+    align-items: center;
+    font-size: 13px;
   }
   .hint {
     margin: 0;

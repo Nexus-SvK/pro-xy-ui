@@ -22,6 +22,14 @@ export interface LogTail {
   lines: string[] | null;
 }
 
+export interface ComposedAnswer {
+  status: number;
+  headers: [string, string][];
+  bodyBase64: string;
+  truncated: boolean;
+  millis: number;
+}
+
 export function inTauri(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
@@ -44,6 +52,13 @@ export const backend = {
   saveAutoResponse: (name: string, contents: string) => call<string>("save_auto_response", {name, contents}),
   openAutoResponse: (target: string) => call<void>("open_auto_response", {target}),
   deleteAutoResponse: (target: string) => call<boolean>("delete_auto_response", {target}),
+  sendRequest: (request: {method: string; url: string; headers: [string, string][]; body: string}, proxyUrl: string, bodyLimit: number) =>
+    call<ComposedAnswer>("send_request", {request, proxyUrl, bodyLimit}),
+  openInSystem: (what: "config" | "log" | "autoRespond") => call<void>("open_in_system", {what}),
+  appVersion: async () => {
+    const {getVersion} = await import("@tauri-apps/api/app");
+    return getVersion();
+  },
 };
 
 /** Opens a web page in the system browser (in a plain browser: a new tab). */

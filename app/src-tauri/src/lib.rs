@@ -3,7 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use proxyui_core::{auto_respond, config, logs, proxy};
+use base64::Engine;
+use proxyui_core::{auto_respond, compose, config, logs, proxy};
 use serde::Serialize;
 use tauri_plugin_opener::OpenerExt;
 
@@ -119,6 +120,65 @@ fn delete_auto_response(target: String) -> Result<bool, String> {
     auto_respond::delete(&home()?, &target).map_err(|e| e.to_string())
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ComposedAnswer {
+    status: u16,
+    headers: Vec<(String, String)>,
+    /// Base64: the body may be compressed or binary.
+    body_base64: String,
+    truncated: bool,
+    millis: u64,
+}
+
+/// Sends a request through pro-xy (composer and replay). `proxy_url` is pro-xy's address.
+#[tauri::command]
+async fn send_request(
+    request: compose::Outgoing,
+    proxy_url: String,
+    body_limit: usize,
+) -> Result<ComposedAnswer, String> {
+    let answer = tauri::async_runtime::spawn_blocking(move || {
+        compose::send(
+            &request,
+            &proxy_url,
+            body_limit.clamp(1024, 100 << 20),
+            Duration::from_secs(30),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(ComposedAnswer {
+        status: answer.status,
+        headers: answer.headers,
+        body_base64: base64::engine::general_purpose::STANDARD.encode(&answer.body),
+        truncated: answer.truncated,
+        millis: answer.millis,
+    })
+}
+
+/// Opens the config file, the log file or the response files folder in the system's app.
+#[tauri::command]
+fn open_in_system(app: tauri::AppHandle, what: String) -> Result<(), String> {
+    let home = home()?;
+    let path = match what.as_str() {
+        "config" => config::config_path(&home),
+        "log" => config::log_path(&home),
+        "autoRespond" => {
+            let dir = auto_respond::dir(&home);
+            std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            dir
+        }
+        other => return Err(format!("unknown target {other}")),
+    };
+    if !path.exists() {
+        return Err(format!("{} doesn't exist yet.", path.display()));
+    }
+    app.opener()
+        .open_path(path.display().to_string(), None::<&str>)
+        .map_err(|e| format!("Cannot open {}: {e}", path.display()))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -132,7 +192,9 @@ pub fn run() {
             default_config,
             save_auto_response,
             open_auto_response,
-            delete_auto_response
+            delete_auto_response,
+            send_request,
+            open_in_system
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -101,6 +101,14 @@ export class Controller {
     });
   }
 
+  /** Where to send composed and replayed requests: the proxy this window is connected to. */
+  proxyUrl(): string | null {
+    if (this.connection.url) {
+      return this.connection.url;
+    }
+    return inTauri() ? this.localUrl() : null;
+  }
+
   /** After the port changed in the config: pro-xy moves by itself, so follow it there. */
   async followPortChange(): Promise<void> {
     if (!inTauri() || this.remote) {

@@ -3,6 +3,7 @@
 //! builds and tests without WebKit.
 
 pub mod auto_respond;
+pub mod compose;
 pub mod config;
 pub mod logs;
 pub mod proxy;
