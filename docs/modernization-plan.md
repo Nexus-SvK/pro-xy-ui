@@ -90,7 +90,7 @@ The app is in `app/`: Tauri 2 + Svelte 5, with a Tauri-free Rust crate (`app/cor
 - starting a real pro-xy works and its deprecation warnings no longer count as a failure;
 - the window, against the replay server in a browser: status, kill, title, switching to the logs on disconnect.
 
-Not yet clicked through in the native window: Start, Kill and Restart buttons, the pro-xy log view.
+Clicked in the native window so far: Start (it created the default config and connected). Not yet: Kill, Restart, the pro-xy log view.
 
 - `create-tauri-app` with Svelte + TypeScript; Rust commands for config read/write, starting and stopping the proxy, and tailing the log.
 - **Connection** view: connect, start, kill and restart the proxy, connect to a remote proxy, status indicator.
@@ -98,7 +98,26 @@ Not yet clicked through in the native window: Start, Kill and Restart buttons, t
 - The window title lists active URL replaces, as today.
 - **Done when:** the app starts the proxy, connects and shows its log on Linux.
 
-### Phase 3: traffic (L), the core of the app
+### Phase 3: traffic (L), the core of the app — built, awaiting a click-through in the native window
+The layout follows the legacy app: the request list on the left, Inspector and Logs tabs on the right, with a draggable divider. Code: `app/src/lib/traffic/` (store, decoding, filters, find) and `app/src/lib/components/` (list, inspector, find bar, menus).
+
+Checked (37 tests, plus the window in a browser against the replay server):
+- **10,000 requests:** published in 2 ms; the list renders about 57 rows at a time. A wheel-sized scroll step costs 1.4 ms (median) and 4.8 ms (95th percentile); jumping 100 rows costs 12 ms (median). Filtering 10,000 rows takes 3–14 ms per keystroke.
+- **Memory:** 1,000 exchanges with ~50 KB of formatted JSON each take about 50 MB of heap (target: under 150 MB).
+- Gzip and JSON decoding, binary bodies, cut bodies, find with 4,000+ matches, the copy menu, the column menu, the remembered split, columns and filters.
+
+Changes from the plan and from the legacy app:
+- **No "load full body" action:** bytes past the limit are never kept, so there's nothing to load later. Instead the body limit is a setting in the toolbar (default 1 MB), and a cut body says how much was kept.
+- **The filters apply to the whole list, including requests already captured** (the legacy app applied them only to new requests).
+- **Find searches the inspector only,** not the whole window.
+- **A selected request stays in the inspector** after the row limit drops it from the list, with a note.
+- **The list stays in place while you read:** when old rows drop off the top, the rows in view don't move.
+- **pro-xy restarting** (its ids start again at 1) no longer mixes up requests.
+- New optional columns, Size and Time, are off by default. Compose, Replay and "Save as auto response" are in the menu but disabled until Phases 4 and 5.
+
+Not yet checked in the native window: copying to the clipboard (WebKitGTK may refuse it, see risk 2) and gzip decoding there (it relies on WebKit's `DecompressionStream`; without it the body says so).
+
+Original list:
 - **Request list:** virtualized rows, configurable columns, row limit, "replaced only" filter, URL regex filter, clear, column widths remembered.
 - **Inspector:** request and response headers and bodies, gzip decoding, JSON pretty-print with sorted keys (in a worker), flags such as `[GZIP decoded]` and `[UNPARSABLE JSON]`.
 - **Context menus:** copy URL, headers, body, or the whole request (today's head and body menus).
@@ -127,10 +146,10 @@ Each item is a GitHub issue labeled `parity` and its phase.
 
 - [ ] #1 Connect, start, kill and restart the proxy; connect to a remote proxy
 - [ ] #2 Logs view
-- [ ] #3 Request list: columns, row limit, replaced-only, URL filter, clear
-- [ ] #4 Inspector: headers, bodies, gzip, JSON formatting, flags
-- [ ] #5 Context menu: copy, compose, replay, save as auto response
-- [ ] #6 Find with highlight and next
+- [ ] #3 Request list (built, Phase 3): columns, row limit, replaced-only, URL filter, clear
+- [ ] #4 Inspector (built, Phase 3): headers, bodies, gzip, JSON formatting, flags
+- [ ] #5 Context menu: copy, compose, replay, save as auto response (copy built in Phase 3; the rest comes with Phases 4 and 5)
+- [ ] #6 Find with highlight and next (built, Phase 3)
 - [ ] #7 URL replace editor
 - [ ] #8 Delay editor
 - [ ] #9 Auto-responder editor
@@ -139,7 +158,7 @@ Each item is a GitHub issue labeled `parity` and its phase.
 - [ ] #12 Window title shows active replaces
 - [ ] #13 Open config and log file from the menu
 - [ ] #14 Update notice
-- [ ] #15 Remembered layout (split width, columns, filters)
+- [ ] #15 Remembered layout (split width, columns, filters) (built, Phase 3)
 
 ## Testing
 

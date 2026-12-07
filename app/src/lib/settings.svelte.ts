@@ -1,5 +1,7 @@
 // UI settings remembered between runs (localStorage, like the legacy app).
 
+import {COLUMN_IDS, DEFAULT_COLUMNS, DEFAULT_WIDTHS, type ColumnId} from "./traffic/columns";
+
 const KEY = "pro-xy-ui.settings.v1";
 
 export interface Settings {
@@ -9,6 +11,18 @@ export interface Settings {
   remoteUrl: string;
   logLines: number;
   logIntervalSeconds: number;
+
+  // Traffic (#3, #15)
+  maxRows: number;
+  /** KB kept per body. */
+  bodyLimitKb: number;
+  urlPattern: string;
+  replacedOnly: boolean;
+  columns: Record<ColumnId, boolean>;
+  columnWidths: Record<ColumnId, number>;
+  /** Share of the window width taken by the request list. */
+  splitFraction: number;
+  rightView: "inspector" | "logs";
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -16,18 +30,55 @@ export const DEFAULT_SETTINGS: Settings = {
   remoteUrl: "",
   logLines: 100,
   logIntervalSeconds: 3,
+  maxRows: 1000,
+  bodyLimitKb: 1024,
+  urlPattern: "",
+  replacedOnly: false,
+  columns: {...DEFAULT_COLUMNS},
+  columnWidths: {...DEFAULT_WIDTHS},
+  splitFraction: 0.5,
+  rightView: "inspector",
 };
 
-function load(): Settings {
-  try {
-    const saved = JSON.parse(globalThis.localStorage?.getItem(KEY) ?? "{}");
-    return {...DEFAULT_SETTINGS, ...saved};
-  } catch {
-    return {...DEFAULT_SETTINGS};
+function record<T>(defaults: Record<ColumnId, T>, saved: unknown, valid: (v: unknown) => v is T): Record<ColumnId, T> {
+  const out = {...defaults};
+  if (saved && typeof saved === "object") {
+    for (const id of COLUMN_IDS) {
+      const v = (saved as Record<string, unknown>)[id];
+      if (valid(v)) {
+        out[id] = v;
+      }
+    }
   }
+  return out;
 }
 
-export const settings: Settings = $state(load());
+const isBool = (v: unknown): v is boolean => typeof v === "boolean";
+const isWidth = (v: unknown): v is number => typeof v === "number" && v >= 30 && v <= 2000;
+
+export function parseSettings(json: string | null): Settings {
+  let saved: Partial<Settings> = {};
+  try {
+    const parsed = JSON.parse(json ?? "{}");
+    if (parsed && typeof parsed === "object") {
+      saved = parsed;
+    }
+  } catch {
+    // keep defaults
+  }
+  const s: Settings = {...DEFAULT_SETTINGS, ...saved};
+  s.columns = record(DEFAULT_COLUMNS, saved.columns, isBool);
+  s.columnWidths = record(DEFAULT_WIDTHS, saved.columnWidths, isWidth);
+  if (!(s.splitFraction >= 0.15 && s.splitFraction <= 0.85)) {
+    s.splitFraction = DEFAULT_SETTINGS.splitFraction;
+  }
+  if (s.rightView !== "inspector" && s.rightView !== "logs") {
+    s.rightView = "inspector";
+  }
+  return s;
+}
+
+export const settings: Settings = $state(parseSettings(globalThis.localStorage?.getItem(KEY) ?? null));
 
 export function saveSettings(): void {
   globalThis.localStorage?.setItem(KEY, JSON.stringify($state.snapshot(settings)));

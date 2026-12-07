@@ -7,6 +7,8 @@ The new pro-xy-ui: Tauri 2, Svelte 5 and TypeScript. It talks to pro-xy through 
 | `src/` | the window (SvelteKit in single-page mode) |
 | `src/lib/connection.svelte.ts` | the socket connection: status, hello/config, traffic events, kill and config messages |
 | `src/lib/controller.svelte.ts` | start, kill, restart, connect to a remote proxy |
+| `src/lib/traffic/` | captured traffic: the store (row and body limits), body decoding (in a worker), filters, find |
+| `src/lib/components/` | the request list (virtualized), inspector, find bar, menus, toolbar, logs |
 | `src-tauri/` | the Tauri shell and its commands (`src/lib.rs`) |
 | `core/` | Rust logic without Tauri: config file, starting pro-xy, reading its log; builds and tests without WebKit |
 
@@ -43,11 +45,13 @@ npm run tauri dev
 
 The released app uses `tauri://localhost`, which is allowed without this.
 
-**Without a proxy:** run the replay server from `tools/traffic` on port 8000, then open the window in a plain browser (`npm run dev`, then http://localhost:1420). Outside Tauri the window connects to `localhost:8000` and skips the desktop-only parts (starting pro-xy, reading its log).
+**Without a proxy:** run the replay server from `tools/traffic` on port 8000, then open the window in a plain browser (`npm run dev`, then http://localhost:1420). Outside Tauri the window connects to `localhost:8000` (or the `?proxy=` URL, for example http://localhost:1420/?proxy=http://localhost:8100) and skips the desktop-only parts (starting pro-xy, reading its log).
 
 ```bash
 cd ../tools/traffic && npm install && node replay.mjs fixtures/basic.jsonl --loop
 ```
+
+**Performance checks:** in development builds the traffic store is on `window.__proxyUi.traffic`, so the console can inject thousands of requests (`traffic.onRequest(...)`, `onResponse`, `onChunk`, `onEnd`) and time the list.
 
 ## Test
 

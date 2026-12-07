@@ -21,8 +21,9 @@ export class Controller {
 
   async init(): Promise<void> {
     if (!inTauri()) {
-      // Plain browser (UI work): talk to tools/traffic's replay server on the default port.
-      this.connection.connect("http://localhost:8000");
+      // In a plain browser (development): ?proxy=http://localhost:8100 picks the proxy or replay server.
+      const proxy = new URLSearchParams(globalThis.location?.search ?? "").get("proxy");
+      this.connection.connect(proxy || "http://localhost:8000");
       return;
     }
     await this.refreshSummary();
