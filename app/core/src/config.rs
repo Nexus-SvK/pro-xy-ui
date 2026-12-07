@@ -169,7 +169,7 @@ pub fn default_config() -> Value {
         },
         "pro-xy-cookie-replace": { "disabled": true, "replaces": [] },
         "pro-xy-header-replace": { "disabled": true, "replaces": [] },
-        "pro-xy-delay": { "disabled": true, "delays": [] }
+        "pro-xy-delay": { "disabled": true, "rules": [] }
     })
 }
 
@@ -251,6 +251,9 @@ mod tests {
         let value = read(&path).unwrap();
         assert!(has_plugin(&value, WS_API_PLUGIN));
         assert_eq!(port_of(&value), DEFAULT_PORT);
+        // The keys each plugin reads (pro-xy-delay reads "rules", like the legacy app writes).
+        assert!(value["pro-xy-delay"]["rules"].is_array());
+        assert!(value["pro-xy-url-replace"]["replaces"].is_array());
         assert!(matches!(
             create_default(&path),
             Err(ConfigError::AlreadyExists(_))

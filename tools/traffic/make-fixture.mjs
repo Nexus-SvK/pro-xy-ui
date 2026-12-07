@@ -104,7 +104,7 @@ fs.writeFileSync(
       "pro-xy-auto-responder": {disabled: true, responses: []},
       "pro-xy-cookie-replace": {disabled: true, replaces: []},
       "pro-xy-header-replace": {disabled: true, replaces: []},
-      "pro-xy-delay": {disabled: true, delays: []},
+      "pro-xy-delay": {disabled: true, rules: []},
     },
     null,
     "\t",

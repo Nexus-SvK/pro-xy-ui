@@ -23,7 +23,7 @@ The new pro-xy-ui: Tauri 2, Svelte 5 and TypeScript. It talks to pro-xy through 
   ```
 - pro-xy with the 1.x socket plugin:
   ```bash
-  npm i -g pro-xy github:Nexus-SvK/pro-xy-ws-api#v1.0.0 pro-xy-url-replace pro-xy-header-replace pro-xy-cookie-replace pro-xy-delay pro-xy-auto-responder
+  npm i -g pro-xy github:Nexus-SvK/pro-xy-ws-api#v1.0.0 github:Nexus-SvK/pro-xy-url-replace#v1.0.0 github:Nexus-SvK/pro-xy-delay#v1.0.0 pro-xy-header-replace pro-xy-cookie-replace pro-xy-auto-responder
   ```
 
 ## Develop

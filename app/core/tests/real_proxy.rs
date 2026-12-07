@@ -20,7 +20,7 @@ fn starts_a_real_pro_xy_with_the_socket_plugin() {
         .local_addr()
         .unwrap()
         .port();
-    // pro-xy-url-replace pulls in log4js 0.6, which prints deprecation warnings on stderr:
+    // Older plugins (pro-xy-url-replace before 1.0) print deprecation warnings on stderr:
     // startup must still count as a success.
     std::fs::write(
         config::config_path(home.path()),

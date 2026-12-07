@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-pub const INSTALL_HINT: &str = "npm i -g pro-xy github:Nexus-SvK/pro-xy-ws-api#v1.0.0 pro-xy-url-replace pro-xy-header-replace pro-xy-cookie-replace pro-xy-delay pro-xy-auto-responder";
+pub const INSTALL_HINT: &str = "npm i -g pro-xy github:Nexus-SvK/pro-xy-ws-api#v1.0.0 github:Nexus-SvK/pro-xy-url-replace#v1.0.0 github:Nexus-SvK/pro-xy-delay#v1.0.0 pro-xy-header-replace pro-xy-cookie-replace pro-xy-auto-responder";
 
 #[derive(Debug)]
 pub enum ProxyError {

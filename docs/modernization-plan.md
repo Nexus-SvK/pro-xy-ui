@@ -73,6 +73,17 @@ Original list:
 - Optional server-side body cap: send at most N bytes of each body, plus a `truncated` flag.
 - Test it against the current `pro-xy` 0.2.x with the recorder from phase 0.
 
+### Phase 1b: the other old plugins (S) — done
+Forked `pro-xy-url-replace` and `pro-xy-delay`, each now 1.0.0 with no dependencies and tests. The other plugins (`header-replace`, `cookie-replace`, `auto-responder`) have no dependencies and use no deprecated APIs, and the `pro-xy` core is already current, so they stay upstream.
+- **url-replace:** the unused `log4js` 0.6 and `diff` 3 are removed (they caused the deprecation warnings at startup), and `url.parse` is replaced by `URL`. Bugs fixed:
+  - An invalid pattern made every request fail with a 502.
+  - A replace that only removed text corrupted the replaced-back headers.
+  - Headers passed to `writeHead` were not replaced back.
+  - Only the first URL in a `Link` header was replaced back.
+- **delay:** `bluebird` is replaced by Node's own timers. Delays written as strings used to be joined as text; an invalid pattern made every request fail with a 502.
+- Checked in a real pro-xy 0.2.1: replace, replace-back and delay work, and nothing is printed on stderr at startup.
+- Found while doing this: the new app's default config wrote `"delays"` for pro-xy-delay instead of `"rules"`. Fixed.
+
 ### Phase 2: Tauri skeleton and connection (M) — built, awaiting a manual click-through
 The app is in `app/`: Tauri 2 + Svelte 5, with a Tauri-free Rust crate (`app/core`) for the config, starting pro-xy and the log. Checked so far:
 - the built app (production origin `tauri://localhost`) connects to a real pro-xy with pro-xy-ws-api 1.0 and its default access rules;

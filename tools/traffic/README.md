@@ -34,7 +34,7 @@ The replay server speaks socket.io 4, which the new UI uses. It sends the record
 
 ```bash
 mkdir -p /tmp/pro-xy-env && (cd /tmp/pro-xy-env && npm init -y >/dev/null && \
-  npm i pro-xy github:Nexus-SvK/pro-xy-ws-api#v1.0.0 pro-xy-url-replace pro-xy-header-replace pro-xy-cookie-replace pro-xy-delay pro-xy-auto-responder)
+  npm i pro-xy github:Nexus-SvK/pro-xy-ws-api#v1.0.0 github:Nexus-SvK/pro-xy-url-replace#v1.0.0 github:Nexus-SvK/pro-xy-delay#v1.0.0 pro-xy-header-replace pro-xy-cookie-replace pro-xy-auto-responder)
 node make-fixture.mjs --proxy-dir /tmp/pro-xy-env --out fixtures/basic.jsonl
 ```
 
