@@ -134,7 +134,7 @@ pub fn has_plugin(config: &Value, name: &str) -> bool {
         .is_some_and(|plugins| plugins.iter().any(|p| p.as_str() == Some(name)))
 }
 
-/// The same defaults the legacy app wrote (`legacy/lib/app/service/config.defaultConfig.ts`).
+/// The same defaults the legacy app wrote (`lib/app/service/config.defaultConfig.ts` in 0.6.1, commit `e4edb4a`).
 pub fn default_config() -> Value {
     json!({
         "port": DEFAULT_PORT,

@@ -1,11 +1,10 @@
 # pro-xy-ui
 
-User interface for [pro-xy](https://github.com/adros/pro-xy), an HTTP debugging proxy. This is a personal fork of [adros/pro-xy-ui](https://github.com/adros/pro-xy-ui), being rebuilt on Tauri 2 + TypeScript.
+User interface for [pro-xy](https://github.com/adros/pro-xy), an HTTP debugging proxy. This is a personal fork of [adros/pro-xy-ui](https://github.com/adros/pro-xy-ui), rebuilt on Tauri 2 + TypeScript. The original NW.js + Angular 4 app (0.6.1) is in the history at commit `e4edb4a`, and upstream.
 
 | Folder | What |
 | --- | --- |
 | [`docs/modernization-plan.md`](docs/modernization-plan.md) | the plan and its phases |
-| [`legacy/`](legacy/) | the original NW.js + Angular 4 app, kept until the new one reaches feature parity |
 | [`tools/traffic/`](tools/traffic/) | record and replay proxy traffic, for development and tests without a live proxy |
 | [`app/`](app/) | the new Tauri app ([developing it](app/README.md)) |
 | [`app/proxy-bundle/`](app/proxy-bundle/) | the pro-xy and plugin versions shipped inside the packages |
@@ -19,7 +18,7 @@ sudo apt install ./pro-xy-ui_*_amd64.deb      # Ubuntu 22.04 or newer
 sudo dnf install ./pro-xy-ui-*.x86_64.rpm      # Fedora
 ```
 
-Start **PRO-XY UI** from the app menu and click Start. If `~/.pro-xyrc.json` doesn't exist, the app offers to create a default one. A config from the old app works too: it needs `"pro-xy-ws-api"` in `"plugins"`. The old app can connect to the new pro-xy, so both can run side by side.
+Start **PRO-XY UI** from the app menu and click Start. If `~/.pro-xyrc.json` doesn't exist, the app offers to create a default one. A config from the old app works too: it needs `"pro-xy-ws-api"` in `"plugins"`.
 
 ## Releasing
 
