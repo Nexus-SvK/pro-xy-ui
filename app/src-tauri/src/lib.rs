@@ -92,9 +92,14 @@ async fn start_proxy(
         std::env::var_os("PATH"),
     )
     .map_err(|e| e.to_string())?;
-    let node = proxy::find_node(std::env::var_os("PATH"), Some(&home));
     let port = summary.port;
     tauri::async_runtime::spawn_blocking(move || {
+        // Only a Node script needs Node; its absence or age is reported before starting.
+        let node = if proxy::is_node_script(&bin) {
+            Some(proxy::find_node(std::env::var_os("PATH"), Some(&home))?)
+        } else {
+            None
+        };
         proxy::start(&bin, node.as_deref(), &home, port, START_WAIT)
     })
     .await

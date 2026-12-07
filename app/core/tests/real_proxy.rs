@@ -29,7 +29,7 @@ fn starts_a_real_pro_xy_with_the_socket_plugin() {
     .unwrap();
 
     let found = proxy::find(Some(&bin), None, None).unwrap();
-    let node = proxy::find_node(std::env::var_os("PATH"), None);
+    let node = proxy::find_node(std::env::var_os("PATH"), None).ok();
     // start() runs pro-xy with HOME set to the temporary folder.
     let started = proxy::start(
         &found,
@@ -51,10 +51,21 @@ fn starts_a_real_pro_xy_with_the_socket_plugin() {
         ),
         Err(proxy::ProxyError::AlreadyRunning { .. })
     ));
+    // log4js writes the file in the background: give the line a moment to land.
     let log = config::log_path(home.path());
-    let lines = proxyui_core::logs::tail(&log, 50)
-        .unwrap()
-        .unwrap_or_default();
+    let mut lines = Vec::new();
+    for _ in 0..50 {
+        lines = proxyui_core::logs::tail(&log, 50)
+            .unwrap()
+            .unwrap_or_default();
+        if lines
+            .iter()
+            .any(|l| l.contains("Proxy server started on port"))
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
     assert!(
         lines
             .iter()
@@ -116,7 +127,7 @@ fn sends_a_composed_request_through_a_real_pro_xy() {
     )
     .unwrap();
     let found = proxy::find(Some(&bin), None, None).unwrap();
-    let node = proxy::find_node(std::env::var_os("PATH"), None);
+    let node = proxy::find_node(std::env::var_os("PATH"), None).ok();
     let started = proxy::start(
         &found,
         node.as_deref(),

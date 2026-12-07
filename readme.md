@@ -11,7 +11,7 @@ User interface for [pro-xy](https://github.com/adros/pro-xy), an HTTP debugging 
 
 ## Install
 
-Download the `.deb` (Ubuntu, Debian), `.rpm` (Fedora) or AppImage from the [releases](https://github.com/Nexus-SvK/pro-xy-ui/releases). pro-xy and its plugins are included; you need **Node.js 22 or newer** (from your distribution, nodejs.org or nvm; the app finds nvm's Node even when started from the app menu).
+Download the `.deb` (Ubuntu, Debian), `.rpm` (Fedora) or AppImage from the [releases](https://github.com/Nexus-SvK/pro-xy-ui/releases). pro-xy and its plugins are included; you need **Node.js 22.12 or newer**. Some distributions ship an older one (Ubuntu 24.04 has 18.19), so install it from nodejs.org, NodeSource or nvm (`nvm install 22`). The app finds nvm's Node even when started from the app menu, and skips a Node that is too old.
 
 ```bash
 sudo apt install ./pro-xy-ui_*_amd64.deb      # Ubuntu 22.04 or newer
