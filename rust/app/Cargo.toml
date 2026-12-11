@@ -1,5 +1,6 @@
 [package]
 name = "pro-xy-native"
+description = "pro-xy and its window in one Rust binary"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -21,3 +22,50 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "signal",
 
 [dev-dependencies]
 tempfile = "3.27.0"
+
+# Release packages: `cargo deb -p pro-xy-native` and `cargo generate-rpm -p app`
+# (see packaging/README.md). OpenGL, Wayland and X11 are loaded at run time, so they are
+# listed here rather than found by the automatic dependency scan.
+[package.metadata.deb]
+name = "pro-xy-native"
+maintainer = "Nexus-SvK <https://github.com/Nexus-SvK>"
+copyright = "2016-2018 Adrian Rakovsky, 2026 Matej Kapral"
+license-file = ["../../LICENSE", "0"]
+extended-description = """\
+pro-xy, an HTTP proxy for front-end development, and its window in one Rust binary: \
+watch requests and responses, replace URLs, delay or auto-answer requests, edit the \
+config. Uses ~/.pro-xyrc.json like pro-xy; no Node.js or WebKit needed. \
+`pro-xy-native --headless` runs only the proxy."""
+section = "devel"
+priority = "optional"
+depends = "$auto, libegl1, libgl1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-egl1, libx11-6, libxcursor1, libxi6, libxrandr2"
+assets = [
+    ["target/release/pro-xy-native", "usr/bin/", "755"],
+    ["../packaging/pro-xy-native.desktop", "usr/share/applications/", "644"],
+    ["../packaging/pro-xy-native.png", "usr/share/icons/hicolor/128x128/apps/", "644"],
+    ["../README.md", "usr/share/doc/pro-xy-native/README.md", "644"],
+]
+
+[package.metadata.generate-rpm]
+name = "pro-xy-native"
+summary = "pro-xy and its window in one Rust binary"
+license = "ISC"
+url = "https://github.com/Nexus-SvK/pro-xy-ui/tree/rust-native"
+assets = [
+    { source = "target/release/pro-xy-native", dest = "/usr/bin/pro-xy-native", mode = "755" },
+    { source = "packaging/pro-xy-native.desktop", dest = "/usr/share/applications/pro-xy-native.desktop", mode = "644" },
+    { source = "packaging/pro-xy-native.png", dest = "/usr/share/icons/hicolor/128x128/apps/pro-xy-native.png", mode = "644" },
+    { source = "../LICENSE", dest = "/usr/share/licenses/pro-xy-native/LICENSE", mode = "644", doc = true },
+]
+
+[package.metadata.generate-rpm.requires]
+mesa-libEGL = "*"
+mesa-libGL = "*"
+libxkbcommon = "*"
+libxkbcommon-x11 = "*"
+libwayland-client = "*"
+libwayland-egl = "*"
+libX11 = "*"
+libXcursor = "*"
+libXi = "*"
+libXrandr = "*"

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=PRO-XY UI (Rust)
+Comment=pro-xy and its window in one Rust binary
+Exec=pro-xy-native
+Icon=pro-xy-native
+Terminal=false
+Categories=Development;Network;
+StartupWMClass=pro-xy-native

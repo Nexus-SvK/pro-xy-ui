@@ -1,6 +1,6 @@
 # The Rust rewrite (branch rust-native, never merged into master; rust/DECISIONS.md).
 # Checks the code, holds the proxy to Node pro-xy's recorded behaviour, and builds the
-# package on Ubuntu 22.04 as a downloadable artifact.
+# .deb, .rpm and .tgz on Ubuntu 22.04 as a downloadable artifact.
 name: rust-native
 
 on:
@@ -51,14 +51,25 @@ jobs:
           cargo build -p pro-xy-native
           node equivalence/run.mjs check target/debug/pro-xy-native
 
-      - name: Package
+      - name: Packaging tools (kept in ~/.cargo/bin by the Rust cache)
+        run: |
+          command -v cargo-deb || cargo install --locked cargo-deb
+          command -v cargo-generate-rpm || cargo install --locked cargo-generate-rpm
+
+      - name: Packages (.deb, .rpm, .tgz)
         working-directory: rust
         run: |
           cargo build --release -p pro-xy-native
+          mkdir -p dist
+          cargo deb -p pro-xy-native --no-build -o dist/
+          cargo generate-rpm -p app -o dist/
           packaging/build-package.sh target/release/pro-xy-native
 
       - uses: actions/upload-artifact@v7
         with:
           name: pro-xy-native-linux-x64
-          path: rust/dist/*.tgz
+          path: |
+            rust/dist/*.deb
+            rust/dist/*.rpm
+            rust/dist/*.tgz
           retention-days: 30

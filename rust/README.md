@@ -24,7 +24,7 @@ included ([KNOWN-BUGS.md](KNOWN-BUGS.md)).
 | `proxy/` | the proxy library: config, the five plugins, JavaScript regexes, server, events |
 | `app/` | the binary: `--headless`, or the egui window (list, inspector, composer, rule editors, raw config, logs) |
 | `equivalence/` | records Node pro-xy and checks a build against it |
-| `packaging/` | the `.tgz` with an installer |
+| `packaging/` | desktop entry, icon, and the `.tgz` installer (the `.deb`/`.rpm` metadata is in `app/Cargo.toml`) |
 
 ## Build and run
 
@@ -35,8 +35,19 @@ cargo test --workspace
 (cd ../app/proxy-bundle && npm ci --no-bin-links) && node equivalence/run.mjs check target/debug/pro-xy-native
 ```
 
-Packages: build on Ubuntu 22.04 (CI does, `.github/workflows/rust-native.yml`, artifact
-`pro-xy-native-linux-x64`), then `packaging/build-package.sh target/release/pro-xy-native`.
+**Packages** (`.deb`, `.rpm`, `.tgz`): CI builds them on Ubuntu 22.04 (`.github/workflows/rust-native.yml`,
+artifact `pro-xy-native-linux-x64`). By hand, on Ubuntu 22.04 or in a container, so they also run there:
+
+```bash
+cargo install --locked cargo-deb cargo-generate-rpm
+cargo build --release -p pro-xy-native
+cargo deb -p pro-xy-native --no-build -o dist/          # Ubuntu, Debian
+cargo generate-rpm -p app -o dist/                      # Fedora
+packaging/build-package.sh target/release/pro-xy-native # any x86_64 Linux, installs to ~/.local
+```
+
+The package is `pro-xy-native`, separate from the Tauri app's `pro-xy-ui`, so both can be installed.
+OpenGL, Wayland and X11 libraries are loaded at run time and listed as dependencies in `app/Cargo.toml`.
 
 **Differences from the Tauri app:** closing the window stops the proxy (they are one process);
 no remote-proxy connection (ADR-004); the Node proxy and this app can't both use the same port.
