@@ -117,7 +117,12 @@ impl Patterns {
 }
 
 /// Runs the plugin called `name`; unknown names do nothing (ADR-003).
-pub fn run(name: &str, ctx: &Context, req: &mut Request, res: &mut Response) -> Result<Step, String> {
+pub fn run(
+    name: &str,
+    ctx: &Context,
+    req: &mut Request,
+    res: &mut Response,
+) -> Result<Step, String> {
     match name {
         url_replace::NAME => url_replace::exec(ctx, req, res),
         header_replace::NAME => header_replace::exec(ctx, req, res),

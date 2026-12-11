@@ -1,11 +1,21 @@
 //! pro-xy-native: pro-xy and its window in one Rust binary (rust/DECISIONS.md).
 //! `--headless` runs only the proxy, as the `pro-xy` command did (ADR-010).
 
+mod compose;
+mod control;
+mod decode;
+mod png;
+mod settings;
+mod store;
+mod ui;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from)
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
 }
 
 fn usage() -> &'static str {
@@ -25,8 +35,36 @@ fn main() -> ExitCode {
     if args.iter().any(|a| a == "--headless") {
         return headless(&home);
     }
-    eprintln!("The window isn't built yet; use --headless.\n\n{}", usage());
-    ExitCode::FAILURE
+    window(&home)
+}
+
+fn window(home: &std::path::Path) -> ExitCode {
+    let options = eframe::NativeOptions {
+        viewport: eframe::egui::ViewportBuilder::default()
+            .with_title("PRO-XY UI")
+            .with_app_id("pro-xy-native")
+            .with_inner_size([1200.0, 800.0])
+            .with_min_inner_size([640.0, 400.0]),
+        renderer: eframe::Renderer::Glow,
+        ..Default::default()
+    };
+    let home = home.to_owned();
+    let result = eframe::run_native(
+        "pro-xy-native",
+        options,
+        Box::new(move |cc| {
+            ui::App::new(cc, &home)
+                .map(|app| Box::new(app) as Box<dyn eframe::App>)
+                .map_err(Into::into)
+        }),
+    );
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("Cannot open the window: {e}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// The proxy alone, as pro-xy: a missing config becomes `{}`, the log also goes to stdout.
@@ -39,7 +77,11 @@ fn headless(home: &std::path::Path) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let runtime = match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() {
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+    {
         Ok(r) => r,
         Err(e) => {
             eprintln!("Cannot start: {e}");

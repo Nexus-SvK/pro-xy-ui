@@ -1,0 +1,541 @@
+//! The request list: filters and limits on top, then a table that lays out only the rows
+//! in view (10,000 rows scroll as fast as 10).
+
+use eframe::egui;
+use egui_extras::{Column, TableBuilder};
+
+use super::App;
+use crate::settings::COLUMNS;
+use crate::store::{BodyState, Exchange, header};
+
+#[derive(Default)]
+pub struct ListState {
+    filter: Option<Filter>,
+    filtered: Vec<usize>,
+    filtered_key: (u64, String, bool),
+    pub held_version: u64,
+    scroll_to: Option<usize>,
+}
+
+/// The URL filter (a JavaScript regular expression, as in the Tauri app) and "replaced only".
+pub struct Filter {
+    pattern: Option<regress::Regex>,
+    pub error: Option<String>,
+    replaced_only: bool,
+}
+
+impl Filter {
+    pub fn new(pattern: &str, replaced_only: bool) -> Self {
+        if pattern.trim().is_empty() {
+            return Self {
+                pattern: None,
+                error: None,
+                replaced_only,
+            };
+        }
+        match regress::Regex::new(pattern) {
+            Ok(re) => Self {
+                pattern: Some(re),
+                error: None,
+                replaced_only,
+            },
+            Err(e) => Self {
+                pattern: None,
+                error: Some(e.to_string()),
+                replaced_only,
+            },
+        }
+    }
+
+    /// Matches the URL, or the original URL of a replaced request.
+    pub fn matches(&self, ex: &Exchange) -> bool {
+        if self.replaced_only && ex.orig_url.is_none() {
+            return false;
+        }
+        match &self.pattern {
+            None => true,
+            Some(re) => {
+                re.find(&ex.url).is_some()
+                    || ex.orig_url.as_deref().is_some_and(|u| re.find(u).is_some())
+            }
+        }
+    }
+}
+
+/// What a click or a menu asked for; applied after the table is drawn.
+pub enum Action {
+    Select(u64),
+    Copy(&'static str, String),
+    SaveAutoResponse(u64),
+    Compose(u64),
+    Replay(u64),
+}
+
+pub fn format_bytes(n: u64) -> String {
+    if n < 1024 {
+        return format!("{n} B");
+    }
+    let mut v = n as f64 / 1024.0;
+    for unit in ["KB", "MB", "GB"] {
+        if v < 1024.0 || unit == "GB" {
+            return if v < 10.0 {
+                format!("{v:.1} {unit}")
+            } else {
+                format!("{v:.0} {unit}")
+            };
+        }
+        v /= 1024.0;
+    }
+    unreachable!("INFALLIBLE: the loop returns at GB")
+}
+
+/// Icons for what the plugins did, with their explanations.
+pub fn flags(ex: &Exchange) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    if let Some(orig) = &ex.orig_url {
+        out.push(("🔀", format!("Replaced: {orig}")));
+    }
+    if let Some(d) = header(&ex.res_headers, "x-pro-xy-delay")
+        .or_else(|| header(&ex.req_headers, "x-pro-xy-delay"))
+    {
+        out.push(("🕑", format!("Delayed: {d} ms")));
+    }
+    if let Some(a) = header(&ex.res_headers, "x-pro-xy-auto-response") {
+        out.push(("↩", format!("Auto responded: {a}")));
+    }
+    if ex.res.cut || ex.req.cut {
+        out.push(("✂", "Body cut: only its start is shown".to_owned()));
+    }
+    out
+}
+
+fn cell(ex: &Exchange, column: usize) -> String {
+    match column {
+        0 => ex.method.clone(),
+        1 => ex.status.map_or("…".to_owned(), |s| s.to_string()),
+        2 => ex.host.clone(),
+        3 => ex.path.clone(),
+        4 => ex.content_type.clone(),
+        5 => {
+            if ex.res.state == BodyState::Done {
+                format_bytes(ex.res.bytes)
+            } else {
+                String::new()
+            }
+        }
+        6 => ex
+            .finished
+            .map(|f| format!("{} ms", f.duration_since(ex.started).as_millis()))
+            .unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+/// The text versions for the copy menu, in the legacy app's format.
+pub fn request_head(ex: &Exchange) -> String {
+    let mut s = format!("{} {}", ex.method, ex.url);
+    for (k, v) in &ex.req_headers {
+        s.push_str(&format!("\n{k}: {v}"));
+    }
+    s
+}
+
+pub fn response_head(ex: &Exchange) -> String {
+    let Some(status) = ex.status else {
+        return String::new();
+    };
+    let mut s = status_line(status);
+    for (k, v) in &ex.res_headers {
+        s.push_str(&format!("\n{k}: {v}"));
+    }
+    s
+}
+
+pub fn status_line(status: u16) -> String {
+    match reason(status) {
+        Some(text) => format!("{status} {text}"),
+        None => status.to_string(),
+    }
+}
+
+/// Status texts as Node writes them.
+pub fn reason(status: u16) -> Option<&'static str> {
+    Some(match status {
+        100 => "Continue",
+        101 => "Switching Protocols",
+        200 => "OK",
+        201 => "Created",
+        202 => "Accepted",
+        203 => "Non-Authoritative Information",
+        204 => "No Content",
+        205 => "Reset Content",
+        206 => "Partial Content",
+        300 => "Multiple Choices",
+        301 => "Moved Permanently",
+        302 => "Found",
+        303 => "See Other",
+        304 => "Not Modified",
+        307 => "Temporary Redirect",
+        308 => "Permanent Redirect",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        402 => "Payment Required",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        406 => "Not Acceptable",
+        407 => "Proxy Authentication Required",
+        408 => "Request Timeout",
+        409 => "Conflict",
+        410 => "Gone",
+        411 => "Length Required",
+        412 => "Precondition Failed",
+        413 => "Payload Too Large",
+        414 => "URI Too Long",
+        415 => "Unsupported Media Type",
+        416 => "Range Not Satisfiable",
+        417 => "Expectation Failed",
+        418 => "I'm a Teapot",
+        422 => "Unprocessable Entity",
+        425 => "Too Early",
+        426 => "Upgrade Required",
+        428 => "Precondition Required",
+        429 => "Too Many Requests",
+        431 => "Request Header Fields Too Large",
+        451 => "Unavailable For Legal Reasons",
+        500 => "Internal Server Error",
+        501 => "Not Implemented",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
+        504 => "Gateway Timeout",
+        505 => "HTTP Version Not Supported",
+        _ => return None,
+    })
+}
+
+pub fn body_text(body: &crate::store::Body) -> String {
+    if body.state != BodyState::Done {
+        return String::new();
+    }
+    match &body.text {
+        Some(t) => t.to_string(),
+        None => format!("(binary, {} bytes)", body.bytes),
+    }
+}
+
+/// Request and response, as the legacy "Copy request & response".
+pub fn exchange_text(ex: &Exchange) -> String {
+    format!(
+        "{}\n\n{}\n\n{}\n\n{}",
+        request_head(ex),
+        body_text(&ex.req),
+        response_head(ex),
+        body_text(&ex.res)
+    )
+}
+
+/// The row menu (also the inspector's): copy, and the actions on a captured request.
+pub fn row_menu(ui: &mut egui::Ui, ex: &Exchange, desktop_ok: bool, actions: &mut Vec<Action>) {
+    let done = ex.res.state == BodyState::Done;
+    let mut item = |ui: &mut egui::Ui,
+                    label: &str,
+                    enabled: bool,
+                    action: &dyn Fn() -> Action,
+                    why: Option<&str>| {
+        let r = ui.add_enabled(enabled, egui::Button::new(label));
+        let r = match why {
+            Some(w) if !enabled => r.on_disabled_hover_text(w),
+            _ => r,
+        };
+        if r.clicked() {
+            actions.push(action());
+            ui.close();
+        }
+    };
+    item(
+        ui,
+        "Copy URL",
+        true,
+        &|| Action::Copy("URL", ex.url.clone()),
+        None,
+    );
+    if let Some(orig) = &ex.orig_url {
+        item(
+            ui,
+            "Copy original URL",
+            true,
+            &|| Action::Copy("original URL", orig.clone()),
+            None,
+        );
+    }
+    item(
+        ui,
+        "Copy request & response",
+        done,
+        &|| Action::Copy("request & response", exchange_text(ex)),
+        Some("The response hasn't finished yet."),
+    );
+    item(
+        ui,
+        "Copy request body",
+        ex.req.state == BodyState::Done,
+        &|| Action::Copy("request body", body_text(&ex.req)),
+        None,
+    );
+    item(
+        ui,
+        "Copy response body",
+        done,
+        &|| Action::Copy("response body", body_text(&ex.res)),
+        Some("The response hasn't finished yet."),
+    );
+    ui.separator();
+    let save_why = crate::compose::cannot_save_auto(ex);
+    item(
+        ui,
+        "Save as auto response",
+        save_why.is_none(),
+        &|| Action::SaveAutoResponse(ex.seq),
+        save_why.as_deref(),
+    );
+    item(
+        ui,
+        "Compose",
+        ex.req.state == BodyState::Done,
+        &|| Action::Compose(ex.seq),
+        None,
+    );
+    let replay_why = crate::compose::cannot_replay(ex)
+        .or_else(|| (!desktop_ok).then(|| "The proxy isn't running.".to_owned()));
+    item(
+        ui,
+        "Replay",
+        replay_why.is_none(),
+        &|| Action::Replay(ex.seq),
+        replay_why.as_deref(),
+    );
+}
+
+pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    toolbar(app, ui);
+    ui.separator();
+
+    // The filtered rows, recomputed only when the rows or the filter change.
+    let key = (
+        app.store.version,
+        app.settings.url_pattern.clone(),
+        app.settings.replaced_only,
+    );
+    if app.list.filtered_key != key || app.list.filter.is_none() {
+        let filter = Filter::new(&app.settings.url_pattern, app.settings.replaced_only);
+        app.list.filtered = app
+            .store
+            .rows()
+            .iter()
+            .enumerate()
+            .filter(|(_, ex)| filter.matches(ex))
+            .map(|(i, _)| i)
+            .collect();
+        app.list.filter = Some(filter);
+        app.list.filtered_key = key;
+    }
+
+    let mut actions = Vec::new();
+    keyboard(app, ui, &mut actions);
+    let columns: Vec<usize> = (0..COLUMNS.len())
+        .filter(|&c| app.settings.columns[c])
+        .collect();
+    let rows = app.store.rows();
+    let filtered = &app.list.filtered;
+    let running = app.control.proxy().is_some();
+    let selected = app.selected;
+    let text_color = ui.visuals().text_color();
+    let error_color = egui::Color32::from_rgb(214, 69, 69);
+
+    let mut table = TableBuilder::new(ui)
+        .striped(true)
+        .resizable(true)
+        .sense(egui::Sense::click())
+        .stick_to_bottom(true)
+        .cell_layout(egui::Layout::left_to_right(egui::Align::Center));
+    if let Some(row) = app.list.scroll_to.take() {
+        table = table.scroll_to_row(row, None);
+    }
+    for (n, &c) in columns.iter().enumerate() {
+        let col = if n + 1 == columns.len() {
+            Column::remainder().at_least(40.0)
+        } else {
+            Column::initial(app.settings.column_widths[c]).at_least(30.0)
+        };
+        table = table.column(col.clip(true));
+    }
+    table
+        .header(22.0, |mut header| {
+            for &c in &columns {
+                header.col(|ui| {
+                    ui.strong(COLUMNS[c]);
+                });
+            }
+        })
+        .body(|body| {
+            body.rows(22.0, filtered.len(), |mut row| {
+                let ex = &rows[filtered[row.index()]];
+                row.set_selected(selected == Some(ex.seq));
+                let color = if ex.status.is_some_and(|s| s >= 400) {
+                    error_color
+                } else {
+                    text_color
+                };
+                for &c in &columns {
+                    row.col(|ui| {
+                        if c == 7 {
+                            for (icon, why) in flags(ex) {
+                                ui.label(icon).on_hover_text(why);
+                            }
+                        } else {
+                            let text = egui::RichText::new(cell(ex, c)).color(color);
+                            ui.add(egui::Label::new(text).truncate().selectable(false))
+                                .on_hover_text(&ex.url);
+                        }
+                    });
+                }
+                let response = row.response();
+                if response.clicked() || response.secondary_clicked() {
+                    actions.push(Action::Select(ex.seq));
+                }
+                response.context_menu(|ui| row_menu(ui, ex, running, &mut actions));
+            });
+        });
+    if rows.is_empty() {
+        ui.add_space(30.0);
+        ui.vertical_centered(|ui| {
+            ui.weak("No requests yet. Point a browser or app at the proxy to see its traffic here.")
+        });
+    }
+    super::apply_actions(app, ui.ctx(), actions);
+}
+
+fn keyboard(app: &mut App, ui: &egui::Ui, actions: &mut Vec<Action>) {
+    if ui.ctx().egui_wants_keyboard_input() || app.list.filtered.is_empty() {
+        return;
+    }
+    let filtered = &app.list.filtered;
+    let rows = app.store.rows();
+    let at = app
+        .selected
+        .and_then(|seq| filtered.iter().position(|&i| rows[i].seq == seq));
+    let last = filtered.len() - 1;
+    let next = ui.input(|i| {
+        if i.key_pressed(egui::Key::ArrowDown) {
+            Some(at.map_or(0, |a| (a + 1).min(last)))
+        } else if i.key_pressed(egui::Key::ArrowUp) {
+            Some(at.map_or(last, |a| a.saturating_sub(1)))
+        } else if i.key_pressed(egui::Key::PageDown) {
+            Some(at.map_or(0, |a| (a + 20).min(last)))
+        } else if i.key_pressed(egui::Key::PageUp) {
+            Some(at.map_or(0, |a| a.saturating_sub(20)))
+        } else if i.key_pressed(egui::Key::Home) {
+            Some(0)
+        } else if i.key_pressed(egui::Key::End) {
+            Some(last)
+        } else {
+            None
+        }
+    });
+    if let Some(n) = next {
+        actions.push(Action::Select(rows[filtered[n]].seq));
+        app.list.scroll_to = Some(n);
+    }
+}
+
+fn toolbar(app: &mut App, ui: &mut egui::Ui) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Max rows");
+        if ui
+            .add(
+                egui::DragValue::new(&mut app.settings.max_rows)
+                    .range(10..=100_000)
+                    .speed(10),
+            )
+            .changed()
+        {
+            app.store.set_max_rows(app.settings.max_rows);
+            app.save_settings();
+        }
+        ui.label("Body limit");
+        if ui
+            .add(
+                egui::DragValue::new(&mut app.settings.body_limit_kb)
+                    .range(16..=102_400)
+                    .suffix(" KB")
+                    .speed(16),
+            )
+            .changed()
+        {
+            app.store.body_limit = app.settings.body_limit_kb * 1024;
+            app.save_settings();
+        }
+        if ui
+            .checkbox(&mut app.settings.replaced_only, "Replaced only")
+            .changed()
+        {
+            app.save_settings();
+        }
+        ui.menu_button("Columns…", |ui| {
+            for (c, name) in COLUMNS.iter().enumerate() {
+                let only_one = app.settings.columns.iter().filter(|&&v| v).count() == 1
+                    && app.settings.columns[c];
+                if ui
+                    .add_enabled(
+                        !only_one,
+                        egui::Checkbox::new(&mut app.settings.columns[c], *name),
+                    )
+                    .changed()
+                {
+                    app.save_settings();
+                }
+            }
+        });
+        if ui.button("Clear").clicked() {
+            app.store.clear();
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label("URL pattern");
+        let error = app.list.filter.as_ref().and_then(|f| f.error.clone());
+        let mut edit = egui::TextEdit::singleline(&mut app.settings.url_pattern)
+            .hint_text("regular expression")
+            .font(egui::TextStyle::Monospace)
+            .desired_width(ui.available_width() - 120.0);
+        if error.is_some() {
+            edit = edit.text_color(egui::Color32::from_rgb(214, 69, 69));
+        }
+        let r = ui.add(edit);
+        let r = match &error {
+            Some(e) => r.on_hover_text(e),
+            None => r.on_hover_text("Shows requests whose URL (or original URL) matches."),
+        };
+        if r.changed() {
+            app.list.filter = None;
+            app.save_settings();
+        }
+        let shown = app.list.filtered.len();
+        let kept = app.store.rows().len();
+        let mut count = if shown == kept {
+            group(shown)
+        } else {
+            format!("{} of {}", group(shown), group(kept))
+        };
+        if app.store.received as usize > kept {
+            count.push_str(&format!(
+                " ({} received)",
+                group(app.store.received as usize)
+            ));
+        }
+        ui.label(count);
+    });
+}
+
+fn group(n: usize) -> String {
+    crate::decode::group_thousands(n)
+}

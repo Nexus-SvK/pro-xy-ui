@@ -145,7 +145,11 @@ impl ResHeaders {
 
     /// `res.setHeader(name, value)`: replaces any value under that name (any case).
     pub fn set(&mut self, name: &str, value: Value) {
-        match self.0.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(name)) {
+        match self
+            .0
+            .iter_mut()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+        {
             Some(slot) => *slot = (name.to_ascii_lowercase(), value),
             None => self.0.push((name.to_ascii_lowercase(), value)),
         }
@@ -205,7 +209,10 @@ mod tests {
         r.set("content-type", Value::One("text/plain".into()));
         r.set("Link", Value::Many(vec!["<a>".into(), "<b>".into()]));
         r.set("x-empty", Value::Many(vec![]));
-        assert_eq!(r.get("CONTENT-TYPE"), Some(&Value::One("text/plain".into())));
+        assert_eq!(
+            r.get("CONTENT-TYPE"),
+            Some(&Value::One("text/plain".into()))
+        );
         let lines: Vec<_> = r.lines().collect();
         assert_eq!(
             lines,

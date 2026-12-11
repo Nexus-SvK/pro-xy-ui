@@ -6,4 +6,4 @@ pub mod log;
 pub mod plugins;
 pub mod server;
 
-pub use server::Proxy;
+pub use server::{Proxy, Sent};

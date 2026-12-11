@@ -40,7 +40,12 @@ pub type ResBody = BoxBody<Bytes, BoxError>;
 const CATEGORY: &str = "pro-xy";
 
 /// Hop-by-hop headers hyper manages itself on the way out.
-const HOP_BY_HOP: &[&str] = &["connection", "keep-alive", "transfer-encoding", "proxy-connection"];
+const HOP_BY_HOP: &[&str] = &[
+    "connection",
+    "keep-alive",
+    "transfer-encoding",
+    "proxy-connection",
+];
 
 struct Shared {
     home: PathBuf,
@@ -53,6 +58,16 @@ struct Shared {
     port: watch::Sender<u16>,
 }
 
+/// The answer to a request sent with [`Proxy::send`].
+#[derive(Debug, Clone)]
+pub struct Sent {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Bytes,
+    pub truncated: bool,
+    pub millis: u64,
+}
+
 /// A running (or ready to run) proxy. Cheap to clone; all clones are the same proxy.
 #[derive(Clone)]
 pub struct Proxy {
@@ -62,7 +77,11 @@ pub struct Proxy {
 impl Proxy {
     /// `echo_log` also prints log lines (headless mode); `sink` receives traffic events.
     pub fn new(home: &Path, config: Config, echo_log: bool, sink: Option<Sink>) -> Self {
-        let log = Logger::new(&config::log_path(home), Level::parse(config.log_level()), echo_log);
+        let log = Logger::new(
+            &config::log_path(home),
+            Level::parse(config.log_level()),
+            echo_log,
+        );
         let (port, _) = watch::channel(config.port());
         Self {
             shared: Arc::new(Shared {
@@ -87,7 +106,11 @@ impl Proxy {
     }
 
     pub fn config(&self) -> Arc<Config> {
-        self.shared.config.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.shared
+            .config
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// pro-xy's `setConfig`: writes the file (tabs, port first), applies it to new requests,
@@ -97,9 +120,20 @@ impl Proxy {
         let config = Config::from_value(value).map_err(|_| ConfigError::NotObject(path))?;
         config::save(&self.shared.home, &config)?;
         self.shared.log.set_level(Level::parse(config.log_level()));
-        self.shared.log.log(Level::Debug, CATEGORY, &format!("Config written to {}", config::config_path(&self.shared.home).display()));
+        self.shared.log.log(
+            Level::Debug,
+            CATEGORY,
+            &format!(
+                "Config written to {}",
+                config::config_path(&self.shared.home).display()
+            ),
+        );
         let port = config.port();
-        *self.shared.config.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(config);
+        *self
+            .shared
+            .config
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Arc::new(config);
         self.shared.port.send_if_modified(|p| {
             let changed = *p != port;
             *p = port;
@@ -112,12 +146,24 @@ impl Proxy {
     pub fn log_start(&self) {
         let config = self.config();
         let log = &self.shared.log;
-        log.log(Level::Info, CATEGORY, &format!("Starting with config {}", config::to_text(config.value())));
+        log.log(
+            Level::Info,
+            CATEGORY,
+            &format!("Starting with config {}", config::to_text(config.value())),
+        );
         for name in config.plugins() {
             if plugins::KNOWN.contains(&name.as_str()) {
-                log.log(Level::Info, CATEGORY, &format!("Initialized plugin \"{name}\""));
+                log.log(
+                    Level::Info,
+                    CATEGORY,
+                    &format!("Initialized plugin \"{name}\""),
+                );
             } else {
-                log.log(Level::Warn, CATEGORY, &format!("Unknown plugin \"{name}\": only the built-in plugins run; skipped"));
+                log.log(
+                    Level::Warn,
+                    CATEGORY,
+                    &format!("Unknown plugin \"{name}\": only the built-in plugins run; skipped"),
+                );
             }
         }
     }
@@ -129,7 +175,11 @@ impl Proxy {
         loop {
             let port = *port_rx.borrow_and_update();
             let listener = bind(port).await?;
-            self.shared.log.log(Level::Info, CATEGORY, &format!("Proxy server started on port {port}"));
+            self.shared.log.log(
+                Level::Info,
+                CATEGORY,
+                &format!("Proxy server started on port {port}"),
+            );
             loop {
                 tokio::select! {
                     accepted = listener.accept() => {
@@ -167,22 +217,83 @@ impl Proxy {
     }
 
     async fn handle(&self, req: hyper::Request<Incoming>) -> hyper::Response<ResBody> {
-        let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
-        let config = self.config();
         let (parts, body) = req.into_parts();
-        let headers = JsHeaders::from_raw(
-            parts
-                .headers
-                .iter()
-                .map(|(k, v)| (k.as_str(), String::from_utf8_lossy(v.as_bytes()).into_owned())),
-        );
+        let headers = JsHeaders::from_raw(parts.headers.iter().map(|(k, v)| {
+            (
+                k.as_str(),
+                String::from_utf8_lossy(v.as_bytes()).into_owned(),
+            )
+        }));
         let body = match body.collect().await {
             Ok(b) => b.to_bytes(),
-            Err(e) => return self.error_response(id, &format!("Reading the request failed: {e}"), &plugins::Response::default()),
+            Err(e) => {
+                let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
+                return self.error_response(
+                    id,
+                    &format!("Reading the request failed: {e}"),
+                    &plugins::Response::default(),
+                );
+            }
         };
+        self.process(parts.method.as_str(), &parts.uri.to_string(), headers, body)
+            .await
+    }
+
+    /// Sends a request through the proxy without a network hop (composer, replay): the same
+    /// plugins, forwarding and events as a request from a browser. Returns the status, the
+    /// headers and the first `body_limit` bytes of the body (and whether it was cut).
+    pub async fn send(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(String, String)],
+        body: Bytes,
+        body_limit: usize,
+    ) -> Result<Sent, String> {
+        let headers = JsHeaders::from_raw(headers.iter().map(|(k, v)| (k.as_str(), v.clone())));
+        let started = std::time::Instant::now();
+        let response = self.process(method, url, headers, body).await;
+        let (parts, mut body) = response.into_parts();
+        let mut data = Vec::new();
+        let mut truncated = false;
+        while let Some(frame) = body.frame().await {
+            let frame = frame.map_err(|e| e.to_string())?;
+            if let Some(chunk) = frame.data_ref() {
+                let room = body_limit.saturating_sub(data.len());
+                data.extend_from_slice(&chunk[..chunk.len().min(room)]);
+                truncated |= chunk.len() > room;
+            }
+        }
+        Ok(Sent {
+            status: parts.status.as_u16(),
+            headers: parts
+                .headers
+                .iter()
+                .map(|(k, v)| {
+                    (
+                        k.as_str().to_owned(),
+                        String::from_utf8_lossy(v.as_bytes()).into_owned(),
+                    )
+                })
+                .collect(),
+            body: Bytes::from(data),
+            truncated,
+            millis: started.elapsed().as_millis() as u64,
+        })
+    }
+
+    async fn process(
+        &self,
+        method: &str,
+        url: &str,
+        headers: JsHeaders,
+        body: Bytes,
+    ) -> hyper::Response<ResBody> {
+        let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
+        let config = self.config();
         let mut preq = plugins::Request {
-            method: parts.method.as_str().to_owned(),
-            url: parts.uri.to_string(),
+            method: method.to_owned(),
+            url: url.to_owned(),
             headers,
             body,
             orig_url: None,
@@ -233,12 +344,21 @@ impl Proxy {
             method: req.method.clone(),
             url: req.url.clone(),
             orig_url: req.orig_url.clone(),
-            headers: req.headers.lines().map(|(k, v)| (k.to_owned(), v.to_owned())).collect(),
+            headers: req
+                .headers
+                .lines()
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .collect(),
             body: req.body.clone(),
         });
     }
 
-    async fn answer_with_file(&self, id: Id, file: &Path, pres: &plugins::Response) -> hyper::Response<ResBody> {
+    async fn answer_with_file(
+        &self,
+        id: Id,
+        file: &Path,
+        pres: &plugins::Response,
+    ) -> hyper::Response<ResBody> {
         let data = match tokio::fs::read(file).await {
             Ok(d) => Bytes::from(d),
             Err(e) => return self.error_response(id, &format!("{}: {e}", file.display()), pres),
@@ -250,34 +370,81 @@ impl Proxy {
     }
 
     /// A whole response from memory (auto response, 502): events, then the response.
-    fn respond(&self, id: Id, status: u16, reason: Option<&str>, headers: ResHeaders, data: Bytes) -> hyper::Response<ResBody> {
-        self.emit(Event::Response { id, status, headers: header_list(&headers) });
-        self.emit(Event::Chunk { id, data: data.clone() });
-        self.emit(Event::End { id, bytes: data.len() as u64, aborted: false });
+    fn respond(
+        &self,
+        id: Id,
+        status: u16,
+        reason: Option<&str>,
+        headers: ResHeaders,
+        data: Bytes,
+    ) -> hyper::Response<ResBody> {
+        self.emit(Event::Response {
+            id,
+            status,
+            headers: header_list(&headers),
+        });
+        self.emit(Event::Chunk {
+            id,
+            data: data.clone(),
+        });
+        self.emit(Event::End {
+            id,
+            bytes: data.len() as u64,
+            aborted: false,
+        });
         let body = Full::new(data).map_err(|never| match never {}).boxed();
-        build_response(status, reason.or_else(|| node_status_text(status)), &headers, body)
+        build_response(
+            status,
+            reason.or_else(|| node_status_text(status)),
+            &headers,
+            body,
+        )
     }
 
     /// pro-xy's `handleError`: 502 with the error's message, after the plugins' hooks.
-    fn error_response(&self, id: Id, message: &str, pres: &plugins::Response) -> hyper::Response<ResBody> {
+    fn error_response(
+        &self,
+        id: Id,
+        message: &str,
+        pres: &plugins::Response,
+    ) -> hyper::Response<ResBody> {
         self.shared.log.log(Level::Error, CATEGORY, message);
         let mut headers = pres.headers.clone();
         pres.run_hooks(&mut headers);
         self.respond(id, 502, None, headers, Bytes::from(message.to_owned()))
     }
 
-    async fn forward(&self, id: Id, preq: plugins::Request, pres: &plugins::Response) -> hyper::Response<ResBody> {
+    async fn forward(
+        &self,
+        id: Id,
+        preq: plugins::Request,
+        pres: &plugins::Response,
+    ) -> hyper::Response<ResBody> {
         let target = match url::Url::parse(&preq.url) {
             Ok(u) if matches!(u.scheme(), "http" | "https") => u,
-            Ok(u) => return self.error_response(id, &format!("Protocol \"{}:\" not supported. Expected \"http:\"", u.scheme()), pres),
+            Ok(u) => {
+                return self.error_response(
+                    id,
+                    &format!(
+                        "Protocol \"{}:\" not supported. Expected \"http:\"",
+                        u.scheme()
+                    ),
+                    pres,
+                );
+            }
             Err(_) => return self.error_response(id, &format!("Invalid URL: {}", preq.url), pres),
         };
-        let mut builder = hyper::Request::builder().method(preq.method.as_str()).uri(target.as_str());
+        let mut builder = hyper::Request::builder()
+            .method(preq.method.as_str())
+            .uri(target.as_str());
         for (name, value) in preq.headers.lines() {
             if name.eq_ignore_ascii_case("transfer-encoding") {
                 continue; // the body is buffered: sent with a content-length
             }
-            let (Ok(n), Ok(v)) = (HeaderName::from_bytes(name.as_bytes()), HeaderValue::from_str(value)) else {
+            let (Ok(n), Ok(v)) = (
+                HeaderName::from_bytes(name.as_bytes()),
+                HeaderValue::from_str(value),
+            ) else {
                 return self.error_response(id, &format!("Invalid header \"{name}\""), pres);
             };
             builder = builder.header(n, v);
@@ -296,19 +463,23 @@ impl Proxy {
             .extensions
             .get::<hyper::ext::ReasonPhrase>()
             .and_then(|r| std::str::from_utf8(r.as_bytes()).ok().map(str::to_owned));
-        let upstream = JsHeaders::from_raw(
-            parts
-                .headers
-                .iter()
-                .map(|(k, v)| (k.as_str(), String::from_utf8_lossy(v.as_bytes()).into_owned())),
-        );
+        let upstream = JsHeaders::from_raw(parts.headers.iter().map(|(k, v)| {
+            (
+                k.as_str(),
+                String::from_utf8_lossy(v.as_bytes()).into_owned(),
+            )
+        }));
         let mut headers = pres.headers.clone();
         for (name, value) in upstream.iter() {
             headers.set(name, value.clone());
         }
         pres.run_hooks(&mut headers);
         let status = parts.status.as_u16();
-        self.emit(Event::Response { id, status, headers: header_list(&headers) });
+        self.emit(Event::Response {
+            id,
+            status,
+            headers: header_list(&headers),
+        });
         let body = TapBody {
             inner: body,
             id,
@@ -322,23 +493,35 @@ impl Proxy {
 }
 
 fn header_list(headers: &ResHeaders) -> Vec<(String, String)> {
-    headers.lines().map(|(k, v)| (k.to_owned(), v.to_owned())).collect()
+    headers
+        .lines()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect()
 }
 
-fn build_response(status: u16, reason: Option<&str>, headers: &ResHeaders, body: ResBody) -> hyper::Response<ResBody> {
+fn build_response(
+    status: u16,
+    reason: Option<&str>,
+    headers: &ResHeaders,
+    body: ResBody,
+) -> hyper::Response<ResBody> {
     let mut response = hyper::Response::new(body);
-    *response.status_mut() = hyper::StatusCode::from_u16(status).unwrap_or(hyper::StatusCode::BAD_GATEWAY);
-    if let Some(reason) = reason {
-        if let Ok(phrase) = hyper::ext::ReasonPhrase::try_from(reason.as_bytes().to_vec()) {
-            response.extensions_mut().insert(phrase);
-        }
+    *response.status_mut() =
+        hyper::StatusCode::from_u16(status).unwrap_or(hyper::StatusCode::BAD_GATEWAY);
+    if let Some(phrase) =
+        reason.and_then(|r| hyper::ext::ReasonPhrase::try_from(r.as_bytes().to_vec()).ok())
+    {
+        response.extensions_mut().insert(phrase);
     }
     let map = response.headers_mut();
     for (name, value) in headers.lines() {
         if HOP_BY_HOP.contains(&name) {
             continue;
         }
-        if let (Ok(n), Ok(v)) = (HeaderName::from_bytes(name.as_bytes()), HeaderValue::from_str(value)) {
+        if let (Ok(n), Ok(v)) = (
+            HeaderName::from_bytes(name.as_bytes()),
+            HeaderValue::from_str(value),
+        ) {
             map.append(n, v);
         }
     }
@@ -356,7 +539,9 @@ fn node_like_error(e: &hyper_util::client::legacy::Error, target: &url::Url) -> 
                 io::ErrorKind::ConnectionRefused => format!("connect ECONNREFUSED {host}:{port}"),
                 io::ErrorKind::ConnectionReset => "socket hang up".to_owned(),
                 io::ErrorKind::TimedOut => format!("connect ETIMEDOUT {host}:{port}"),
-                _ if io.to_string().contains("failed to lookup") || io.to_string().contains("Name or service not known") => {
+                _ if io.to_string().contains("failed to lookup")
+                    || io.to_string().contains("Name or service not known") =>
+                {
                     format!("getaddrinfo ENOTFOUND {host}")
                 }
                 _ => io.to_string(),
@@ -386,7 +571,10 @@ fn node_status_text(status: u16) -> Option<&'static str> {
 async fn bind(port: u16) -> io::Result<TcpListener> {
     match TcpListener::bind(SocketAddr::from(([0u16; 8], port))).await {
         Ok(l) => Ok(l),
-        Err(e) if e.kind() == io::ErrorKind::AddrInUse => Err(io::Error::new(e.kind(), format!("Port {port} is already in use (listen EADDRINUSE)"))),
+        Err(e) if e.kind() == io::ErrorKind::AddrInUse => Err(io::Error::new(
+            e.kind(),
+            format!("Port {port} is already in use (listen EADDRINUSE)"),
+        )),
         Err(_) => TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], port))).await,
     }
 }
@@ -405,7 +593,11 @@ impl TapBody {
         if !self.done {
             self.done = true;
             if let Some(sink) = &self.sink {
-                sink.send(Event::End { id: self.id, bytes: self.bytes, aborted });
+                sink.send(Event::End {
+                    id: self.id,
+                    bytes: self.bytes,
+                    aborted,
+                });
             }
         }
     }
@@ -415,13 +607,19 @@ impl Body for TapBody {
     type Data = Bytes;
     type Error = BoxError;
 
-    fn poll_frame(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
         match Pin::new(&mut self.inner).poll_frame(cx) {
             Poll::Ready(Some(Ok(frame))) => {
                 if let Some(data) = frame.data_ref() {
                     self.bytes += data.len() as u64;
                     if let Some(sink) = &self.sink {
-                        sink.send(Event::Chunk { id: self.id, data: data.clone() });
+                        sink.send(Event::Chunk {
+                            id: self.id,
+                            data: data.clone(),
+                        });
                     }
                 }
                 Poll::Ready(Some(Ok(frame)))
@@ -496,7 +694,12 @@ impl rustls::client::danger::ServerCertVerifier for AcceptAnyCert {
         cert: &rustls::pki_types::CertificateDer<'_>,
         dss: &rustls::DigitallySignedStruct,
     ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.0.signature_verification_algorithms)
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
     }
 
     fn verify_tls13_signature(
@@ -505,7 +708,12 @@ impl rustls::client::danger::ServerCertVerifier for AcceptAnyCert {
         cert: &rustls::pki_types::CertificateDer<'_>,
         dss: &rustls::DigitallySignedStruct,
     ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.0.signature_verification_algorithms)
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
     }
 
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {

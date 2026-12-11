@@ -84,7 +84,10 @@ impl Config {
     pub fn port(&self) -> u16 {
         self.value
             .get("port")
-            .and_then(|p| p.as_u64().or_else(|| p.as_str().and_then(|s| s.parse().ok())))
+            .and_then(|p| {
+                p.as_u64()
+                    .or_else(|| p.as_str().and_then(|s| s.parse().ok()))
+            })
             .and_then(|p| u16::try_from(p).ok())
             .unwrap_or(DEFAULT_PORT)
     }
@@ -93,7 +96,11 @@ impl Config {
         self.value
             .get("plugins")
             .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(|p| p.as_str().map(str::to_owned)).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|p| p.as_str().map(str::to_owned))
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -125,7 +132,8 @@ pub fn load(home: &Path, create_if_missing: bool) -> Result<Option<Config>, Conf
         }
         Err(e) => return Err(ConfigError::Io(path, e)),
     };
-    let value: Value = serde_json::from_str(&text).map_err(|e| ConfigError::Json(path.clone(), e))?;
+    let value: Value =
+        serde_json::from_str(&text).map_err(|e| ConfigError::Json(path.clone(), e))?;
     Config::from_value(value)
         .map(Some)
         .map_err(|_| ConfigError::NotObject(path))
@@ -181,7 +189,8 @@ mod tests {
 
     #[test]
     fn port_defaults_first_and_saves_with_tabs() {
-        let c = Config::from_value(serde_json::json!({"plugins": ["a"], "logLevel": "DEBUG"})).unwrap();
+        let c =
+            Config::from_value(serde_json::json!({"plugins": ["a"], "logLevel": "DEBUG"})).unwrap();
         assert_eq!(c.port(), 8000);
         assert_eq!(c.plugins(), ["a"]);
         assert_eq!(
@@ -196,7 +205,10 @@ mod tests {
         assert!(load(home.path(), false).unwrap().is_none());
         let c = load(home.path(), true).unwrap().unwrap();
         assert_eq!(c.port(), 8000);
-        assert_eq!(std::fs::read_to_string(config_path(home.path())).unwrap(), "{}");
+        assert_eq!(
+            std::fs::read_to_string(config_path(home.path())).unwrap(),
+            "{}"
+        );
         std::fs::write(config_path(home.path()), "{\n  \"port\": 9,\n}").unwrap();
         let err = load(home.path(), false).unwrap_err().to_string();
         assert!(err.contains("line 3"), "{err}");
@@ -205,7 +217,14 @@ mod tests {
     #[test]
     fn javascript_truthiness() {
         use serde_json::json;
-        for (v, t) in [(json!(true), true), (json!(0), false), (json!(""), false), (json!("x"), true), (json!(null), false), (json!([]), true)] {
+        for (v, t) in [
+            (json!(true), true),
+            (json!(0), false),
+            (json!(""), false),
+            (json!("x"), true),
+            (json!(null), false),
+            (json!([]), true),
+        ] {
             assert_eq!(truthy(Some(&v)), t, "{v}");
         }
         assert!(!truthy(None));

@@ -49,7 +49,11 @@ impl Logger {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let file = std::fs::OpenOptions::new().create(true).append(true).open(path).ok();
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .ok();
         Self {
             path: path.to_owned(),
             level: Mutex::new(level),
@@ -74,7 +78,11 @@ impl Logger {
         if !self.enabled(level) {
             return;
         }
-        let line = format!("[{}] [{}] {category} - {message}\n", timestamp(), level.name());
+        let line = format!(
+            "[{}] [{}] {category} - {message}\n",
+            timestamp(),
+            level.name()
+        );
         if let Some(f) = self.file.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             let _ = f.write_all(line.as_bytes());
         }
@@ -107,7 +115,10 @@ fn local_offset_seconds() -> i64 {
     static OFFSET: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
     *OFFSET.get_or_init(|| {
         let out = std::process::Command::new("date").arg("+%z").output();
-        let text = out.ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()).unwrap_or_default();
+        let text = out
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+            .unwrap_or_default();
         if text.len() == 5 {
             let sign = if text.starts_with('-') { -1 } else { 1 };
             let h: i64 = text[1..3].parse().unwrap_or(0);
@@ -146,7 +157,10 @@ mod tests {
         log.log(Level::Debug, "pro-xy", "hidden");
         log.log(Level::Info, "pro-xy", "Proxy server started on port 8000");
         let text = std::fs::read_to_string(log.path()).unwrap();
-        assert!(text.ends_with("] [INFO] pro-xy - Proxy server started on port 8000\n"), "{text}");
+        assert!(
+            text.ends_with("] [INFO] pro-xy - Proxy server started on port 8000\n"),
+            "{text}"
+        );
         assert!(!text.contains("hidden"));
     }
 }
