@@ -1,6 +1,6 @@
 [package]
 name = "proxyui-core"
-version = "0.1.0"
+version = "0.1.1"
 description = "pro-xy-ui logic that does not need a window: config file, starting pro-xy, reading its log, sending composed requests"
 edition = "2024"
 license = "ISC"

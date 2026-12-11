@@ -1,6 +1,6 @@
 {
   "name": "pro-xy-ui-app",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "pro-xy-ui desktop app (Tauri 2 + Svelte 5)",
   "type": "module",
   "scripts": {
