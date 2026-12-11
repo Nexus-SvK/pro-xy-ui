@@ -1,0 +1,13 @@
+{
+  "client": {
+    "status": 200,
+    "message": "OK",
+    "headers": {
+      "x-pro-xy-auto-response": "post.txt"
+    },
+    "body": {
+      "text": "posted"
+    }
+  },
+  "target": []
+}

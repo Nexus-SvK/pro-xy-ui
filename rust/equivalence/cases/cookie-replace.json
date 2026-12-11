@@ -1,0 +1,25 @@
+{
+  "client": {
+    "status": 200,
+    "message": "OK",
+    "headers": {
+      "content-type": "text/plain"
+    },
+    "body": {
+      "text": "path /hello"
+    }
+  },
+  "target": [
+    {
+      "method": "GET",
+      "url": "/hello",
+      "headers": {
+        "cookie": "s=99; t=s=99",
+        "host": "{target}"
+      },
+      "body": {
+        "text": ""
+      }
+    }
+  ]
+}

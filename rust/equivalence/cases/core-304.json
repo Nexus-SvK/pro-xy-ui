@@ -1,0 +1,25 @@
+{
+  "client": {
+    "status": 304,
+    "message": "Not Modified",
+    "headers": {
+      "etag": "\"x\""
+    },
+    "body": {
+      "text": ""
+    }
+  },
+  "target": [
+    {
+      "method": "GET",
+      "url": "/not-modified",
+      "headers": {
+        "host": "{target}",
+        "if-none-match": "\"x\""
+      },
+      "body": {
+        "text": ""
+      }
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "client": {
+    "status": 200,
+    "message": "OK",
+    "headers": {
+      "content-encoding": "gzip",
+      "content-type": "application/json"
+    },
+    "body": {
+      "base64": "H4sIAAAAAAAAA6tWqsosKEhNUbIqKSpNrQUAhCi8CA8AAAA="
+    }
+  },
+  "target": [
+    {
+      "method": "GET",
+      "url": "/gzip",
+      "headers": {
+        "accept-encoding": "gzip",
+        "host": "{target}"
+      },
+      "body": {
+        "text": ""
+      }
+    }
+  ]
+}

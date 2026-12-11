@@ -1,0 +1,22 @@
+{
+  "client": {
+    "status": 204,
+    "message": "No Content",
+    "headers": {},
+    "body": {
+      "text": ""
+    }
+  },
+  "target": [
+    {
+      "method": "GET",
+      "url": "/empty",
+      "headers": {
+        "host": "{target}"
+      },
+      "body": {
+        "text": ""
+      }
+    }
+  ]
+}

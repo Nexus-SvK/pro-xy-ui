@@ -1,0 +1,25 @@
+{
+  "client": {
+    "status": 302,
+    "message": "Found",
+    "headers": {
+      "content-type": "text/plain",
+      "location": "http://{target}/landing"
+    },
+    "body": {
+      "text": "moving"
+    }
+  },
+  "target": [
+    {
+      "method": "GET",
+      "url": "/redirect",
+      "headers": {
+        "host": "{target}"
+      },
+      "body": {
+        "text": ""
+      }
+    }
+  ]
+}

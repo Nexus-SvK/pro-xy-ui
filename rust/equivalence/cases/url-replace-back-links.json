@@ -1,0 +1,26 @@
+{
+  "client": {
+    "status": 200,
+    "message": "OK",
+    "headers": {
+      "content-type": "text/plain",
+      "link": "<http://replace-me.test/a>; rel=prev, <http://replace-me.test/b>; rel=next"
+    },
+    "body": {
+      "text": "links"
+    }
+  },
+  "target": [
+    {
+      "method": "GET",
+      "url": "/links",
+      "headers": {
+        "host": "{target}",
+        "x-pro-xy-url-replace": "http://replace-me.test/links"
+      },
+      "body": {
+        "text": ""
+      }
+    }
+  ]
+}

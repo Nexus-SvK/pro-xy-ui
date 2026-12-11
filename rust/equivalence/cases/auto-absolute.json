@@ -1,0 +1,13 @@
+{
+  "client": {
+    "status": 200,
+    "message": "OK",
+    "headers": {
+      "x-pro-xy-auto-response": "{home}/abs.txt"
+    },
+    "body": {
+      "text": "absolute"
+    }
+  },
+  "target": []
+}

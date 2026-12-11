@@ -1,0 +1,24 @@
+# Map: pro-xy-ui as one Rust binary
+
+**Goal:** one binary, `pro-xy-native`, that does what the Tauri app plus Node pro-xy do, in a
+fraction of the memory (ADR-001, ADR-009). Decisions: [DECISIONS.md](DECISIONS.md). Terms:
+[GLOSSARY.md](GLOSSARY.md). Reference: `app/` (Tauri window) and `app/proxy-bundle/` (pro-xy and
+plugins).
+
+| Wave | Unit | State |
+| --- | --- | --- |
+| 0 | Comparison harness and recorded cases (`equivalence/`) | done: 56 cases, Node recorded twice with no noise |
+| 1 | Config file: read, write with tabs, defaults (`proxy/src/config.rs`) | done |
+| 1 | JavaScript regexes and replacements (`proxy/src/jsregex.rs`) | done |
+| 1 | Proxy server: forward HTTP, buffer bodies, 502 on errors (`proxy/src/server.rs`) | done |
+| 1 | Plugins: url-replace, header-replace, cookie-replace, delay, auto-responder | done |
+| 1 | Traffic events and capture limits (`proxy/src/events.rs`) | done |
+| 1 | Headless mode and log file (`app/src/main.rs`) | done |
+| 2 | Window: request list, inspector, find, copy | open |
+| 3 | Config views: URL replace, auto responder, delay, raw config with diff | open |
+| 4 | Composer, replay, logs, start/stop, title | open |
+| 5 | Memory check, packaging, CI | open |
+
+Status: the Rust proxy matches Node pro-xy on all 56 cases (`node equivalence/run.mjs check target/debug/pro-xy-native`). Kept bugs: [KNOWN-BUGS.md](KNOWN-BUGS.md).
+
+Out of scope (ADR-003, ADR-004, ADR-006): Node plugins, remote proxies, HTTPS tunnelling.

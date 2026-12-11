@@ -1,0 +1,14 @@
+{
+  "client": {
+    "status": 200,
+    "message": "OK",
+    "headers": {
+      "x-pro-xy-auto-response": "d.txt",
+      "x-pro-xy-delay": "100"
+    },
+    "body": {
+      "text": "late"
+    }
+  },
+  "target": []
+}

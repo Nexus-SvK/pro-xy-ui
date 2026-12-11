@@ -1,0 +1,10 @@
+[package]
+name = "pro-xy-native"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+pro-xy = { version = "0.1.0", path = "../proxy" }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "signal"] }

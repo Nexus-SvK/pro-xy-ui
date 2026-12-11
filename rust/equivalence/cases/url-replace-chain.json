@@ -1,0 +1,25 @@
+{
+  "client": {
+    "status": 200,
+    "message": "OK",
+    "headers": {
+      "content-type": "text/plain"
+    },
+    "body": {
+      "text": "path /new/x"
+    }
+  },
+  "target": [
+    {
+      "method": "GET",
+      "url": "/new/x",
+      "headers": {
+        "host": "{target}",
+        "x-pro-xy-url-replace": "http://replace-me.test/old/x"
+      },
+      "body": {
+        "text": ""
+      }
+    }
+  ]
+}

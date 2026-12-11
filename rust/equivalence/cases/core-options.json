@@ -1,0 +1,25 @@
+{
+  "client": {
+    "status": 200,
+    "message": "OK",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "text": "{\"b\":1,\"a\":[1,2]}"
+    }
+  },
+  "target": [
+    {
+      "method": "OPTIONS",
+      "url": "/json",
+      "headers": {
+        "host": "{target}",
+        "origin": "http://x.test"
+      },
+      "body": {
+        "text": ""
+      }
+    }
+  ]
+}

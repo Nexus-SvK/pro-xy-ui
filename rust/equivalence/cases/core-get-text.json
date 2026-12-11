@@ -1,0 +1,24 @@
+{
+  "client": {
+    "status": 200,
+    "message": "OK",
+    "headers": {
+      "content-type": "text/plain"
+    },
+    "body": {
+      "text": "path /hello?x=1&y=%20z"
+    }
+  },
+  "target": [
+    {
+      "method": "GET",
+      "url": "/hello?x=1&y=%20z",
+      "headers": {
+        "host": "{target}"
+      },
+      "body": {
+        "text": ""
+      }
+    }
+  ]
+}

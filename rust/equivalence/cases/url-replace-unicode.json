@@ -1,0 +1,25 @@
+{
+  "client": {
+    "status": 200,
+    "message": "OK",
+    "headers": {
+      "content-type": "text/plain"
+    },
+    "body": {
+      "text": "path /cafe"
+    }
+  },
+  "target": [
+    {
+      "method": "GET",
+      "url": "/cafe",
+      "headers": {
+        "host": "{target}",
+        "x-pro-xy-url-replace": "http://{target}/caf%C3%A9"
+      },
+      "body": {
+        "text": ""
+      }
+    }
+  ]
+}

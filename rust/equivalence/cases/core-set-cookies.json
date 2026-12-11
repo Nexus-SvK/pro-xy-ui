@@ -1,0 +1,26 @@
+{
+  "client": {
+    "status": 200,
+    "message": "OK",
+    "headers": {
+      "content-type": "text/html",
+      "set-cookie": "[\"a=1; Path=/\",\"b=2; HttpOnly\"]"
+    },
+    "body": {
+      "text": "<p>cookies</p>"
+    }
+  },
+  "target": [
+    {
+      "method": "GET",
+      "url": "/cookies",
+      "headers": {
+        "cookie": "s=1; t=2",
+        "host": "{target}"
+      },
+      "body": {
+        "text": ""
+      }
+    }
+  ]
+}

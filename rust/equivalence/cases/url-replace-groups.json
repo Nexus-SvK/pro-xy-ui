@@ -1,0 +1,25 @@
+{
+  "client": {
+    "status": 200,
+    "message": "OK",
+    "headers": {
+      "content-type": "text/plain"
+    },
+    "body": {
+      "text": "path /api2-users?id=3"
+    }
+  },
+  "target": [
+    {
+      "method": "GET",
+      "url": "/api2-users?id=3",
+      "headers": {
+        "host": "{target}",
+        "x-pro-xy-url-replace": "http://replace-me.test/v2/users?id=3"
+      },
+      "body": {
+        "text": ""
+      }
+    }
+  ]
+}

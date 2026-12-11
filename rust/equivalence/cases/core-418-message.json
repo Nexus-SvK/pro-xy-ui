@@ -1,0 +1,24 @@
+{
+  "client": {
+    "status": 418,
+    "message": "Short And Stout",
+    "headers": {
+      "content-type": "text/plain"
+    },
+    "body": {
+      "text": "tea"
+    }
+  },
+  "target": [
+    {
+      "method": "GET",
+      "url": "/teapot",
+      "headers": {
+        "host": "{target}"
+      },
+      "body": {
+        "text": ""
+      }
+    }
+  ]
+}

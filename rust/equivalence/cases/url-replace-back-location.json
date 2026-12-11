@@ -1,0 +1,26 @@
+{
+  "client": {
+    "status": 302,
+    "message": "Found",
+    "headers": {
+      "content-type": "text/plain",
+      "location": "http://replace-me.test/landing"
+    },
+    "body": {
+      "text": "moving"
+    }
+  },
+  "target": [
+    {
+      "method": "GET",
+      "url": "/redirect",
+      "headers": {
+        "host": "{target}",
+        "x-pro-xy-url-replace": "http://replace-me.test/redirect"
+      },
+      "body": {
+        "text": ""
+      }
+    }
+  ]
+}

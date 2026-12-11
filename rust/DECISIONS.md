@@ -1,0 +1,80 @@
+# Decisions: pro-xy-ui as one Rust binary
+
+Branch `rust-native`, never merged into `master`. The Tauri app (`app/`) and Node pro-xy
+(`app/proxy-bundle/`) stay as the reference.
+
+## ADR-001: One Rust binary: proxy and window in one process
+Status: accepted (2026-12-11)
+Context: Measured on Fedora 45 (PSS, which splits shared memory fairly): the Tauri app with
+the Node proxy takes ~245 MB idle and ~357 MB after 2,000 requests (1,000 kept). The WebKit
+web and network processes are ~160–240 MB of that, the app process 60 MB, Node pro-xy 24–60 MB.
+Decision: Replace both the Node proxy and the WebKit window: one Rust binary runs the proxy
+and draws the window. No Node, no WebKit, no socket between window and proxy.
+Consequences: The largest saving. Everything the window shows comes from in-process events.
+
+## ADR-002: egui for the window
+Status: accepted (2026-12-11)
+Context: Needs a virtualized 10,000-row list, text views of up to 1 MB, forms, menus.
+Decision: egui via eframe with the glow (OpenGL) renderer, which uses less memory than wgpu.
+Consequences: Same look on GNOME and KDE, not native widgets. Fast to build data-heavy views.
+
+## ADR-003: The five plugins are built in; the config file stays the same
+Status: accepted (2026-12-11)
+Decision: url-replace, header-replace, cookie-replace, delay and auto-responder are Rust
+modules, run in the order of `"plugins"` in `~/.pro-xyrc.json`, which keeps its format: the
+same file works with both apps. pro-xy-ws-api has nothing to do (in-process) and is accepted
+in the list without effect. Unknown plugin names are logged and skipped.
+Consequences: Third-party Node plugins can't be loaded.
+
+## ADR-004: No remote API for now
+Status: accepted (2026-12-11)
+Decision: No socket.io server; the window watches only its own proxy.
+Consequences: "Connect to a remote proxy" is gone from this branch; it can come back later.
+
+## ADR-005: Equivalence bar: same HTTP behaviour as Node pro-xy
+Status: accepted (2026-12-11)
+Decision: For every recorded case the Rust proxy gives the client the same status, body and
+headers (including the plugins' `x-pro-xy-*`), and the target server receives the same method,
+path, headers and body. Ignored: `date`, the order of headers, hop-by-hop headers
+(`connection`, `keep-alive`, `transfer-encoding`, `content-length` when the body matches) and
+the text of 502 error bodies (Node's and Rust's error messages differ; the status must match).
+Log lines may differ; the log stays at `~/pro-xy-logs/pro-xy.log`.
+Bugs of the plugins are kept (a port keeps behaviour); each is listed in `KNOWN-BUGS.md` to fix
+separately with the user's yes.
+
+## ADR-006: HTTP only, like pro-xy
+Status: accepted (2026-12-11)
+Decision: No CONNECT tunnelling. A CONNECT request gets what Node's HTTP server answers.
+
+## ADR-007: Cases come from a comparison harness, not `rust-anything app record`
+Status: accepted (2026-12-11)
+Context: `app record --http` sends requests to a server's own paths. A forward proxy receives
+absolute URLs and forwards them to a third server, whose view must be compared too.
+Decision: `rust/equivalence/` starts a target server, runs Node pro-xy and the Rust proxy with
+the same config, sends both the same requests, and compares what the client and the target see
+(ADR-005). The Node run is recorded as golden files in `rust/equivalence/cases/`.
+
+## ADR-008: Checkpoint only at the end
+Status: accepted (2026-12-11)
+Decision: Work through all waves (see MAP.md) and report once.
+
+## ADR-009: Memory target
+Status: accepted (2026-12-11)
+Decision: Under 100 MB PSS in total with 1,000 requests of ~3 KB JSON kept (today ~357 MB).
+
+## ADR-010: A headless mode replaces the `pro-xy` command
+Status: accepted (2026-12-11)
+Decision: `pro-xy-native --headless` runs only the proxy (no window), with the same config,
+port and log file. It is also what the equivalence harness runs.
+
+## ADR-011: Libraries
+Status: accepted (2026-12-11)
+Decision: tokio and hyper 1 (server and client, hyper-util), `regress` for the configs'
+JavaScript regular expressions (same syntax and semantics as Node), serde_json with
+`preserve_order` so the config keeps its key order, eframe/egui (glow) for the window.
+Linux x86_64 first; packaging (deb, rpm, AppImage) last.
+
+## ADR-012: Branch published, never merged
+Status: accepted (2026-12-11)
+Decision: `rust-native` is pushed to the fork as a backup, with CI; it is never merged into
+`master`.

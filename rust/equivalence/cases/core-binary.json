@@ -1,0 +1,24 @@
+{
+  "client": {
+    "status": 200,
+    "message": "OK",
+    "headers": {
+      "content-type": "application/octet-stream"
+    },
+    "body": {
+      "base64": "AAEC+v8="
+    }
+  },
+  "target": [
+    {
+      "method": "GET",
+      "url": "/binary",
+      "headers": {
+        "host": "{target}"
+      },
+      "body": {
+        "text": ""
+      }
+    }
+  ]
+}

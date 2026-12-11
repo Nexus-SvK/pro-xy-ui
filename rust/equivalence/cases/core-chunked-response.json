@@ -1,0 +1,24 @@
+{
+  "client": {
+    "status": 200,
+    "message": "OK",
+    "headers": {
+      "content-type": "text/plain"
+    },
+    "body": {
+      "text": "one two three"
+    }
+  },
+  "target": [
+    {
+      "method": "GET",
+      "url": "/chunked",
+      "headers": {
+        "host": "{target}"
+      },
+      "body": {
+        "text": ""
+      }
+    }
+  ]
+}

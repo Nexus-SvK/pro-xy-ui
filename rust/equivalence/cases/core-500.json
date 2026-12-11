@@ -1,0 +1,24 @@
+{
+  "client": {
+    "status": 500,
+    "message": "Internal Server Error",
+    "headers": {
+      "content-type": "text/plain"
+    },
+    "body": {
+      "text": "boom"
+    }
+  },
+  "target": [
+    {
+      "method": "GET",
+      "url": "/error",
+      "headers": {
+        "host": "{target}"
+      },
+      "body": {
+        "text": ""
+      }
+    }
+  ]
+}

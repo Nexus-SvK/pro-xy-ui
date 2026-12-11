@@ -1,0 +1,25 @@
+{
+  "client": {
+    "status": 200,
+    "message": "OK",
+    "headers": {
+      "content-type": "text/plain"
+    },
+    "body": {
+      "text": "chunked body"
+    }
+  },
+  "target": [
+    {
+      "method": "PUT",
+      "url": "/echo",
+      "headers": {
+        "content-type": "text/plain",
+        "host": "{target}"
+      },
+      "body": {
+        "text": "chunked body"
+      }
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "client": {
+    "status": 200,
+    "message": "OK",
+    "headers": {
+      "content-type": "application/json",
+      "x-pro-xy-delay": "100"
+    },
+    "body": {
+      "text": "{\"b\":1,\"a\":[1,2]}"
+    }
+  },
+  "target": [
+    {
+      "method": "GET",
+      "url": "/json",
+      "headers": {
+        "host": "{target}",
+        "x-pro-xy-delay": "100",
+        "x-pro-xy-url-replace": "http://replace-me.test/json"
+      },
+      "body": {
+        "text": ""
+      }
+    }
+  ]
+}

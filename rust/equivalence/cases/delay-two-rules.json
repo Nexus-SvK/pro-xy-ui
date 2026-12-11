@@ -1,0 +1,26 @@
+{
+  "client": {
+    "status": 200,
+    "message": "OK",
+    "headers": {
+      "content-type": "text/plain",
+      "x-pro-xy-delay": "250"
+    },
+    "body": {
+      "text": "path /hello"
+    }
+  },
+  "target": [
+    {
+      "method": "GET",
+      "url": "/hello",
+      "headers": {
+        "host": "{target}",
+        "x-pro-xy-delay": "250"
+      },
+      "body": {
+        "text": ""
+      }
+    }
+  ]
+}

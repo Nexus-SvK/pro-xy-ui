@@ -1,0 +1,15 @@
+{
+  "client": {
+    "status": 201,
+    "message": "Created",
+    "headers": {
+      "content-type": "application/json",
+      "x-a": "1, 2",
+      "x-pro-xy-auto-response": "users.json"
+    },
+    "body": {
+      "text": "{\"users\":[]}"
+    }
+  },
+  "target": []
+}

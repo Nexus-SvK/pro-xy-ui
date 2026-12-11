@@ -1,0 +1,25 @@
+{
+  "client": {
+    "status": 200,
+    "message": "OK",
+    "headers": {
+      "content-type": "text/plain"
+    },
+    "body": {
+      "text": "path /plain"
+    }
+  },
+  "target": [
+    {
+      "method": "GET",
+      "url": "/plain",
+      "headers": {
+        "host": "{target}",
+        "x-pro-xy-url-replace": "http://{target}/json"
+      },
+      "body": {
+        "text": ""
+      }
+    }
+  ]
+}
