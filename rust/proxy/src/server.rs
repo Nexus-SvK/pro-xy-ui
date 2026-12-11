@@ -480,11 +480,13 @@ impl Proxy {
             status,
             headers: header_list(&headers),
         });
+        let expected = body.size_hint().exact();
         let body = TapBody {
             inner: body,
             id,
             sink: self.shared.sink.clone(),
             bytes: 0,
+            expected,
             done: false,
         }
         .boxed();
@@ -585,6 +587,8 @@ struct TapBody {
     id: Id,
     sink: Option<Sink>,
     bytes: u64,
+    /// The announced length (content-length), when there is one.
+    expected: Option<u64>,
     done: bool,
 }
 
@@ -622,6 +626,10 @@ impl Body for TapBody {
                         });
                     }
                 }
+                // With a known length, hyper may stop polling once it has written it.
+                if self.inner.is_end_stream() {
+                    self.finish(false);
+                }
                 Poll::Ready(Some(Ok(frame)))
             }
             Poll::Ready(Some(Err(e))) => {
@@ -647,8 +655,9 @@ impl Body for TapBody {
 
 impl Drop for TapBody {
     fn drop(&mut self) {
-        // The client went away before the body ended.
-        self.finish(true);
+        // Dropped before the end: the client went away, unless every announced byte arrived.
+        let complete = self.expected.is_some_and(|n| n == self.bytes);
+        self.finish(!complete);
     }
 }
 

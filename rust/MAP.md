@@ -14,11 +14,11 @@ plugins).
 | 1 | Plugins: url-replace, header-replace, cookie-replace, delay, auto-responder | done |
 | 1 | Traffic events and capture limits (`proxy/src/events.rs`) | done |
 | 1 | Headless mode and log file (`app/src/main.rs`) | done |
-| 2 | Window: request list, inspector, find, copy | open |
-| 3 | Config views: URL replace, auto responder, delay, raw config with diff | open |
-| 4 | Composer, replay, logs, start/stop, title | open |
-| 5 | Memory check, packaging, CI | open |
+| 2 | Window: request list, inspector, find, copy | done |
+| 3 | Config views: URL replace, auto responder, delay, raw config with diff | done |
+| 4 | Composer, replay, logs, start/stop, title | done |
+| 5 | Memory check, packaging, CI | done |
 
-Status: the Rust proxy matches Node pro-xy on all 56 cases (`node equivalence/run.mjs check target/debug/pro-xy-native`). Kept bugs: [KNOWN-BUGS.md](KNOWN-BUGS.md).
+Status (2026-12-11): all waves done. Window checked by screenshots on Fedora and on a clean Ubuntu 22.04 (Mesa). Memory: ~95 MB idle, ~102 MB with 1,000 requests kept, against ~245/~357 MB before (README.md). The Rust proxy matches Node pro-xy on all 56 cases (`node equivalence/run.mjs check target/debug/pro-xy-native`). Kept bugs: [KNOWN-BUGS.md](KNOWN-BUGS.md).
 
 Out of scope (ADR-003, ADR-004, ADR-006): Node plugins, remote proxies, HTTPS tunnelling.

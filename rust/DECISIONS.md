@@ -78,3 +78,12 @@ Linux x86_64 first; packaging (deb, rpm, AppImage) last.
 Status: accepted (2026-12-11)
 Decision: `rust-native` is pushed to the fork as a backup, with CI; it is never merged into
 `master`.
+
+## ADR-013: Memory result and what the window costs
+Status: accepted (2026-12-11)
+Context: Measured as in ADR-001: ~95 MB idle and ~102 MB with 1,000 requests kept (target 100 MB).
+Headless, the proxy takes 4–6 MB; the rest is egui and the OpenGL stack (NVIDIA driver on the
+test machine). Without AccessKit 92 MB, without the emoji fonts 91 MB.
+Decision: Keep AccessKit (screen readers) and the emoji fonts (the list's flag icons); accept
+~2 MB over the target on this machine. Machines with Mesa drivers (Intel graphics) use less.
+Consequences: A further cut would mean a different renderer or toolkit, not settings.

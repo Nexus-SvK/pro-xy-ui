@@ -90,3 +90,62 @@ async fn cuts_the_answer_at_the_limit_and_reports_errors_as_502() {
     assert!(sent.truncated, "the error text is longer than 4 bytes");
     assert_eq!(sent.body.len(), 4);
 }
+
+#[tokio::test]
+async fn a_complete_body_with_a_length_is_not_reported_as_aborted() {
+    // Target: HTTP/1.0 style, content-length and close (python's http.server does this).
+    let target = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let tport = target.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let (mut s, _) = target.accept().await.unwrap();
+        let mut buf = vec![0; 4096];
+        let _ = s.read(&mut buf).await.unwrap();
+        s.write_all(
+            b"HTTP/1.0 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 5\r\n\r\nhello",
+        )
+        .await
+        .unwrap();
+    });
+    let proxy_port = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let home = tempfile::tempdir().unwrap();
+    let config =
+        Config::from_value(serde_json::json!({"port": proxy_port, "plugins": []})).unwrap();
+    let (sink, mut events) = Sink::new(Arc::new(|| {}));
+    let proxy = Proxy::new(home.path(), config, false, Some(sink));
+    let runner = proxy.clone();
+    tokio::spawn(async move { runner.run().await });
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+    let mut client = tokio::net::TcpStream::connect(("127.0.0.1", proxy_port))
+        .await
+        .unwrap();
+    client
+        .write_all(
+            format!("GET http://127.0.0.1:{tport}/x HTTP/1.1\r\nhost: 127.0.0.1:{tport}\r\n\r\n")
+                .as_bytes(),
+        )
+        .await
+        .unwrap();
+    let mut got = Vec::new();
+    let mut buf = [0u8; 1024];
+    while !got.ends_with(b"hello") {
+        let n = client.read(&mut buf).await.unwrap();
+        assert!(
+            n > 0,
+            "connection closed early: {}",
+            String::from_utf8_lossy(&got)
+        );
+        got.extend_from_slice(&buf[..n]);
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let mut end = None;
+    while let Ok(e) = events.try_recv() {
+        if let Event::End { bytes, aborted, .. } = e {
+            end = Some((bytes, aborted));
+        }
+    }
+    assert_eq!(end, Some((5, false)));
+}

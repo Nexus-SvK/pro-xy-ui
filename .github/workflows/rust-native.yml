@@ -1,0 +1,64 @@
+# The Rust rewrite (branch rust-native, never merged into master; rust/DECISIONS.md).
+# Checks the code, holds the proxy to Node pro-xy's recorded behaviour, and builds the
+# package on Ubuntu 22.04 as a downloadable artifact.
+name: rust-native
+
+on:
+  push:
+    branches: [rust-native]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/proxy-bundle/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Node pro-xy (the reference for the equivalence check)
+        working-directory: app/proxy-bundle
+        run: npm ci --no-bin-links
+
+      - name: fmt, clippy, tests
+        working-directory: rust
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+      - name: Same HTTP behaviour as Node pro-xy (56 recorded cases)
+        working-directory: rust
+        run: |
+          cargo build -p pro-xy-native
+          node equivalence/run.mjs check target/debug/pro-xy-native
+
+      - name: Package
+        working-directory: rust
+        run: |
+          cargo build --release -p pro-xy-native
+          packaging/build-package.sh target/release/pro-xy-native
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pro-xy-native-linux-x64
+          path: rust/dist/*.tgz
+          retention-days: 30
