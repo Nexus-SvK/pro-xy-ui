@@ -38,8 +38,10 @@ jobs:
         working-directory: app/proxy-bundle
         run: npm ci --no-bin-links
 
-      - name: fmt, clippy, tests
+      - name: fmt, clippy, tests (also against the real Node pro-xy)
         working-directory: rust
+        env:
+          PRO_XY_BIN: ${{ github.workspace }}/app/proxy-bundle/node_modules/pro-xy/bin/pro-xy
         run: |
           cargo fmt --all --check
           cargo clippy --workspace --all-targets -- -D warnings

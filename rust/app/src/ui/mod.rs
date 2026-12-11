@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 
 use crate::control::{Control, StartError, Status};
+use crate::remote::{self, Remote, RemoteEvent};
 use crate::settings::{Settings, View};
 use crate::store::{Exchange, Store};
 
@@ -39,6 +40,23 @@ pub struct App {
     screenshot: Option<(PathBuf, Instant, bool)>,
     /// For waking the window from other threads.
     ctx_for_wake: egui::Context,
+    /// Watching a pro-xy on another machine instead of this one's.
+    remote: Option<RemoteView>,
+    remote_form: Option<RemoteForm>,
+}
+
+pub struct RemoteView {
+    conn: Remote,
+    status: remote::Status,
+    /// plugin, version, protocol from the proxy's `hello`.
+    hello: Option<(String, String, u64)>,
+    config: Option<serde_json::Value>,
+}
+
+struct RemoteForm {
+    url: String,
+    /// Not saved: a secret.
+    token: String,
 }
 
 pub fn wake_for(ctx: &egui::Context) -> Arc<dyn Fn() + Send + Sync> {
@@ -47,7 +65,11 @@ pub fn wake_for(ctx: &egui::Context) -> Arc<dyn Fn() + Send + Sync> {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, home: &Path) -> Result<Self, String> {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        home: &Path,
+        remote: Option<String>,
+    ) -> Result<Self, String> {
         let settings = Settings::load(home);
         let wake = wake_for(&cc.egui_ctx);
         let control = Control::new(home, wake.clone()).map_err(|e| e.to_string())?;
@@ -79,9 +101,15 @@ impl App {
             title: String::new(),
             screenshot,
             ctx_for_wake: cc.egui_ctx.clone(),
+            remote: None,
+            remote_form: None,
         };
         if app.settings.start_on_open {
             app.start();
+        }
+        if let Some(url) = remote {
+            let token = std::env::var("PRO_XY_TOKEN").unwrap_or_default();
+            app.connect_remote(&url, &token);
         }
         Ok(app)
     }
@@ -106,6 +134,113 @@ impl App {
         }
     }
 
+    /// The config of the proxy on view: the remote one's, or this machine's.
+    pub fn config(&self) -> Result<Option<pro_xy::config::Config>, String> {
+        match &self.remote {
+            Some(r) => Ok(r
+                .config
+                .clone()
+                .and_then(|v| pro_xy::config::Config::from_value(v).ok())),
+            None => self.control.config(),
+        }
+    }
+
+    /// Saves a config edit: pro-xy's setConfig on the remote machine (`configreplace`), or here.
+    pub fn set_config(&mut self, value: serde_json::Value) -> Result<(), String> {
+        match &self.remote {
+            Some(r) if r.status == remote::Status::Connected => {
+                if r.conn.replace_config(&value) {
+                    Ok(())
+                } else {
+                    Err("the connection is closed".into())
+                }
+            }
+            Some(_) => Err("not connected to the remote proxy".into()),
+            None => self.control.set_config(value),
+        }
+    }
+
+    /// Whether requests can be sent through the proxy on view (composer, replay).
+    pub fn can_send(&self) -> bool {
+        match &self.remote {
+            Some(r) => r.status == remote::Status::Connected,
+            None => self.control.proxy().is_some(),
+        }
+    }
+
+    /// True while showing this machine's proxy (files on this machine apply).
+    pub fn is_local(&self) -> bool {
+        self.remote.is_none()
+    }
+
+    /// host:port of the remote proxy on view.
+    pub fn remote_addr(&self) -> Option<String> {
+        self.remote
+            .as_ref()
+            .and_then(|r| remote::proxy_addr(&r.conn.url))
+    }
+
+    /// After a plugins change: restart here, or say where to restart.
+    pub fn restart_for_plugins(&mut self) {
+        match self.remote_addr() {
+            Some(addr) => self.flash(format!("Restart pro-xy on {addr} to load the plugins.")),
+            None => self.restart(),
+        }
+    }
+
+    fn connect_remote(&mut self, url: &str, token: &str) {
+        let token = Some(token.trim().to_owned()).filter(|t| !t.is_empty());
+        match Remote::connect(
+            self.control.runtime(),
+            url,
+            token,
+            wake_for(&self.ctx_for_wake),
+        ) {
+            Ok(conn) => {
+                self.settings.remote_url = url.trim().to_owned();
+                self.save_settings();
+                self.remote = Some(RemoteView {
+                    conn,
+                    status: remote::Status::Connecting,
+                    hello: None,
+                    config: None,
+                });
+                self.store.clear();
+                self.selected = None;
+                self.held = None;
+                self.remote_form = None;
+            }
+            Err(e) => self.flash(e),
+        }
+    }
+
+    fn disconnect_remote(&mut self) {
+        if let Some(r) = self.remote.take() {
+            r.conn.close();
+        }
+        self.store.clear();
+        self.selected = None;
+        self.held = None;
+    }
+
+    fn poll_remote(&mut self) {
+        let Some(r) = self.remote.as_mut() else {
+            return;
+        };
+        while let Some(event) = r.conn.try_recv() {
+            match event {
+                RemoteEvent::Status(s) => r.status = s,
+                RemoteEvent::Hello {
+                    plugin,
+                    version,
+                    protocol,
+                } => r.hello = Some((plugin, version, protocol)),
+                RemoteEvent::Config(c) => r.config = Some(c),
+                RemoteEvent::Traffic(e) => self.store.apply(e),
+            }
+        }
+    }
+
     fn save_settings(&self) {
         self.settings.save(&self.home);
     }
@@ -126,7 +261,71 @@ impl App {
         self.flash(format!("Copied {what}"));
     }
 
+    fn remote_bar(&mut self, ui: &mut egui::Ui) {
+        let Some(r) = &self.remote else { return };
+        let addr = remote::proxy_addr(&r.conn.url).unwrap_or_else(|| r.conn.url.clone());
+        let (color, text) = match &r.status {
+            remote::Status::Connecting => (
+                egui::Color32::from_rgb(214, 158, 46),
+                format!("Connecting to {addr}…"),
+            ),
+            remote::Status::Connected => {
+                let who = r
+                    .hello
+                    .as_ref()
+                    .map(|(p, v, _)| format!(" · {p} {v}"))
+                    .unwrap_or_default();
+                (
+                    egui::Color32::from_rgb(31, 157, 85),
+                    format!("Watching the proxy at {addr}{who}"),
+                )
+            }
+            remote::Status::Retrying(why) => (egui::Color32::from_rgb(214, 158, 46), why.clone()),
+            remote::Status::Refused(why) => (egui::Color32::from_rgb(214, 69, 69), why.clone()),
+        };
+        let connected = r.status == remote::Status::Connected;
+        let protocol_warning = r.hello.as_ref().filter(|h| h.2 != remote::PROTOCOL).map(|h| {
+            format!("It speaks protocol {}; this app expects {}: some things may not work. Upgrade it: {}", h.2, remote::PROTOCOL, remote::UPGRADE_HINT)
+        });
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+            ui.painter().circle_filled(rect.center(), 5.0, color);
+            ui.add(egui::Label::new(text).truncate());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .button("Disconnect")
+                    .on_hover_text("Back to this machine's proxy")
+                    .clicked()
+                {
+                    self.disconnect_remote();
+                    return;
+                }
+                if ui
+                    .add_enabled(connected, egui::Button::new("Stop remote proxy"))
+                    .on_hover_text("Asks pro-xy on that machine to exit")
+                    .clicked()
+                    && let Some(r) = &self.remote
+                {
+                    r.conn.kill();
+                }
+                if let Some((text, _)) = &self.notice {
+                    ui.label(egui::RichText::new(text).weak());
+                }
+            });
+        });
+        if let Some(w) = protocol_warning {
+            ui.colored_label(egui::Color32::from_rgb(214, 158, 46), w);
+        }
+        if matches!(self.control.status, Status::Running { .. }) {
+            ui.weak("This machine's proxy keeps running; its traffic isn't shown while you watch the remote one.");
+        }
+    }
+
     fn top_bar(&mut self, ui: &mut egui::Ui) {
+        if self.remote.is_some() {
+            self.remote_bar(ui);
+            return;
+        }
         ui.horizontal(|ui| {
             let (color, text) = match &self.control.status {
                 Status::Running { port } => (
@@ -180,6 +379,16 @@ impl App {
                         self.save_settings();
                     }
                 });
+                if ui
+                    .button("Remote…")
+                    .on_hover_text("Watch a pro-xy on another machine")
+                    .clicked()
+                {
+                    self.remote_form = Some(RemoteForm {
+                        url: self.settings.remote_url.clone(),
+                        token: String::new(),
+                    });
+                }
                 let running = matches!(self.control.status, Status::Running { .. });
                 if ui
                     .add_enabled(running, egui::Button::new("Restart"))
@@ -218,7 +427,50 @@ impl App {
         ui.separator();
     }
 
+    fn remote_dialog(&mut self, ctx: &egui::Context) {
+        let Some(form) = self.remote_form.as_mut() else {
+            return;
+        };
+        let mut connect = false;
+        let mut cancel = false;
+        let valid = remote::websocket_url(&form.url);
+        let modal = egui::Modal::new(egui::Id::unique("remote")).show(ctx, |ui| {
+            ui.set_width(480.0);
+            ui.heading("Watch a pro-xy on another machine");
+            ui.label("It must run pro-xy-ws-api 1.x with \"allowRemoteConnect\": true and a \"token\" in its \"pro-xy-ws-api\" config section.");
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new("Address").strong());
+            let r = ui.add(egui::TextEdit::singleline(&mut form.url).hint_text("http://server:8000").desired_width(f32::INFINITY));
+            if form.url.is_empty() && !r.has_focus() {
+                r.request_focus();
+            }
+            if let (Err(e), false) = (&valid, form.url.trim().is_empty()) {
+                ui.colored_label(egui::Color32::from_rgb(214, 69, 69), e);
+            }
+            ui.label(egui::RichText::new("Token").strong());
+            ui.add(egui::TextEdit::singleline(&mut form.token).password(true).hint_text("the proxy's \"token\"").desired_width(f32::INFINITY));
+            ui.weak("The token is used for this connection only; it isn't saved.");
+            ui.separator();
+            ui.horizontal(|ui| {
+                let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if ui.add_enabled(valid.is_ok(), egui::Button::new("Connect")).clicked() || (enter && valid.is_ok()) {
+                    connect = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    cancel = true;
+                }
+            });
+        });
+        if connect {
+            let (url, token) = (form.url.clone(), form.token.clone());
+            self.connect_remote(&url, &token);
+        } else if cancel || modal.should_close() {
+            self.remote_form = None;
+        }
+    }
+
     fn dialogs(&mut self, ctx: &egui::Context) {
+        self.remote_dialog(ctx);
         if let Some(path) = self.ask_create.clone() {
             let modal = egui::Modal::new(egui::Id::unique("create-config")).show(ctx, |ui| {
                 ui.set_max_width(460.0);
@@ -249,7 +501,6 @@ impl App {
 
     fn window_title(&mut self, ctx: &egui::Context) {
         let names = self
-            .control
             .config()
             .ok()
             .flatten()
@@ -355,7 +606,7 @@ fn save_auto_response(app: &mut App, ex: &Exchange) {
             return;
         }
     };
-    let mut config = match app.control.config() {
+    let mut config = match app.config() {
         Ok(Some(c)) => c.value().clone(),
         _ => serde_json::json!({}),
     };
@@ -378,7 +629,7 @@ fn save_auto_response(app: &mut App, ex: &Exchange) {
         Some(list) => list.insert(0, rule),
         None => section["responses"] = serde_json::json!([rule]),
     }
-    match app.control.set_config(config) {
+    match app.set_config(config) {
         Ok(()) => {
             app.settings.view = View::AutoResponder;
             app.save_settings();
@@ -439,8 +690,15 @@ pub fn open_in_system(path: &Path) -> Result<(), String> {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // This machine's proxy keeps running while a remote one is on view: drop its events.
+        let showing_local = self.remote.is_none();
         let store = &mut self.store;
-        self.control.poll(|event| store.apply(event));
+        self.control.poll(|event| {
+            if showing_local {
+                store.apply(event);
+            }
+        });
+        self.poll_remote();
         self.store.poll();
         composer::poll(self);
         if let Some(ex) = self.selected.and_then(|seq| self.store.get(seq))
@@ -493,7 +751,7 @@ impl eframe::App for App {
         self.window_title(&ctx);
         self.screenshot(&ctx);
         // Keep pulling events while the proxy runs and decodes finish.
-        if matches!(self.control.status, Status::Running { .. }) {
+        if matches!(self.control.status, Status::Running { .. }) || self.remote.is_some() {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
     }

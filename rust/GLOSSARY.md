@@ -9,3 +9,4 @@
 | replace back headers | url-replace undoing its change in response headers like `location` | `UrlReplace::replace_back` |
 | exchange | one request and its response, as the window lists it | `pro_xy::events::Exchange` (window side) |
 | traffic event | request, response, body chunk, body end | `pro_xy::events::Event` |
+| remote proxy | a Node pro-xy on another machine, watched through pro-xy-ws-api's socket | `app::remote::Remote` |

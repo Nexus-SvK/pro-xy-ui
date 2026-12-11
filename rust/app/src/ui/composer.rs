@@ -43,40 +43,59 @@ impl ComposerState {
 
 /// Starts sending `request` through the running proxy.
 fn send(app: &mut App, request: Outgoing, purpose: Purpose) {
-    let Some(proxy) = app.control.proxy().cloned() else {
+    // Through the proxy on view: in-process here, or over HTTP to the remote machine's proxy.
+    let local = app.control.proxy().cloned();
+    let remote = app.remote_addr();
+    if !app.can_send() || (local.is_none() && remote.is_none()) {
         app.flash("The proxy isn't running.");
         return;
-    };
+    }
     let limit = app.settings.body_limit_kb * 1024;
     let (tx, rx) = mpsc::channel();
     let ctx_wake = super::wake_for(&app.ctx_for_wake);
     app.control.runtime().spawn(async move {
-        let result = proxy
-            .send(
-                &request.method,
-                &request.url,
-                &request.headers,
-                Bytes::from(request.body),
-                limit,
-            )
-            .await
-            .map(|sent| {
-                let decoded = decode_body(&DecodeInput {
-                    bytes: &sent.body,
-                    media_type: &media_type(&sent.headers),
-                    charset: None,
-                    encoding: header(&sent.headers, "content-encoding"),
-                    max_chars: limit,
-                    partial: sent.truncated,
-                });
-                Answer {
-                    status: sent.status,
-                    headers: sent.headers,
-                    text: decoded.text,
-                    flags: decoded.flags,
-                    millis: sent.millis,
-                }
+        let sent = match remote {
+            Some(addr) => {
+                crate::remote::send_through(
+                    addr,
+                    request.method,
+                    request.url,
+                    request.headers,
+                    Bytes::from(request.body),
+                    limit,
+                )
+                .await
+            }
+            None => {
+                let proxy = local.expect("INFALLIBLE: checked above that one of the two is set");
+                proxy
+                    .send(
+                        &request.method,
+                        &request.url,
+                        &request.headers,
+                        Bytes::from(request.body),
+                        limit,
+                    )
+                    .await
+            }
+        };
+        let result = sent.map(|sent| {
+            let decoded = decode_body(&DecodeInput {
+                bytes: &sent.body,
+                media_type: &media_type(&sent.headers),
+                charset: None,
+                encoding: header(&sent.headers, "content-encoding"),
+                max_chars: limit,
+                partial: sent.truncated,
             });
+            Answer {
+                status: sent.status,
+                headers: sent.headers,
+                text: decoded.text,
+                flags: decoded.flags,
+                millis: sent.millis,
+            }
+        });
         let _ = tx.send(result);
         ctx_wake();
     });
@@ -126,7 +145,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let send_now = edit.inner.has_focus()
         && ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter));
     ui.horizontal_wrapped(|ui| {
-        let running = app.control.proxy().is_some();
+        let running = app.can_send();
         let sending = app.composer.pending.is_some();
         let can = running && parsed.is_ok() && !sending;
         let clicked = ui.add_enabled(can, egui::Button::new(if sending { "Sending…" } else { "Send" })).on_hover_text("Ctrl+Enter").clicked();
@@ -144,7 +163,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.colored_label(egui::Color32::from_rgb(214, 69, 69), format!("Line {line}: {e}"));
             }
             Ok(_) if !running => {
-                ui.weak("Start the proxy to send.");
+                ui.weak(if app.is_local() { "Start the proxy to send." } else { "Not connected to the remote proxy." });
             }
             Ok(_) => {
                 ui.weak("Sent through the proxy (its plugins apply), so it also shows in the request list.");

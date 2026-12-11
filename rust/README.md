@@ -22,7 +22,7 @@ included ([KNOWN-BUGS.md](KNOWN-BUGS.md)).
 | Folder | What |
 | --- | --- |
 | `proxy/` | the proxy library: config, the five plugins, JavaScript regexes, server, events |
-| `app/` | the binary: `--headless`, or the egui window (list, inspector, composer, rule editors, raw config, logs) |
+| `app/` | the binary: `--headless`, or the egui window (list, inspector, composer, rule editors, raw config, logs, remote proxies) |
 | `equivalence/` | records Node pro-xy and checks a build against it |
 | `packaging/` | desktop entry, icon, and the `.tgz` installer (the `.deb`/`.rpm` metadata is in `app/Cargo.toml`) |
 
@@ -49,8 +49,15 @@ packaging/build-package.sh target/release/pro-xy-native # any x86_64 Linux, inst
 The package is `pro-xy-native`, separate from the Tauri app's `pro-xy-ui`, so both can be installed.
 OpenGL, Wayland and X11 libraries are loaded at run time and listed as dependencies in `app/Cargo.toml`.
 
-**Differences from the Tauri app:** closing the window stops the proxy (they are one process);
-no remote-proxy connection (ADR-004); the Node proxy and this app can't both use the same port.
+**Watching a pro-xy on another machine:** "Remote…" in the top bar, or
+`PRO_XY_TOKEN=… pro-xy-native --remote http://server:8000`. The other machine runs Node pro-xy
+with pro-xy-ws-api 1.x, `"allowRemoteConnect": true` and a `"token"` (ADR-014). Traffic,
+config edits, "Stop remote proxy", composer and replay work against it; saving auto responses
+and opening response files are for this machine's proxy only.
+
+**Differences from the Tauri app:** closing the window stops this machine's proxy (they are one
+process); the Node proxy and this app can't both use the same port; pro-xy-native --headless
+can't be watched remotely.
 
 **Development hook:** `PRO_XY_SCREENSHOT=shot.png` saves one frame after `PRO_XY_SCREENSHOT_MS`
 (default 2500) and quits; `PRO_XY_SCREENSHOT_SELECT=last` selects the newest request first.

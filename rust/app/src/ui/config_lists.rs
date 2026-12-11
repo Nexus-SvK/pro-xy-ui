@@ -296,7 +296,7 @@ fn edit(
     spec: &Spec,
     change: impl FnOnce(&mut Map<String, Value>, &mut Vec<Value>),
 ) -> bool {
-    let mut config = match app.control.config() {
+    let mut config = match app.config() {
         Ok(Some(c)) => c.value().clone(),
         Ok(None) => serde_json::json!({}),
         Err(e) => {
@@ -323,7 +323,7 @@ fn edit(
         .unwrap_or_default();
     change(section, &mut items);
     section.insert(spec.items.into(), Value::Array(items));
-    match app.control.set_config(config) {
+    match app.set_config(config) {
         Ok(()) => true,
         Err(e) => {
             app.flash(format!("Not saved: {e}"));
@@ -333,7 +333,7 @@ fn edit(
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui, spec: &'static Spec) {
-    let config = app.control.config();
+    let config = app.config();
     let config = match config {
         Ok(Some(c)) => c,
         Ok(None) => {
@@ -348,6 +348,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, spec: &'static Spec) {
         }
     };
     let section = config.section(spec.plugin).cloned();
+    // Response files live on the proxy's machine: open and delete them only here.
+    let file_key = spec.file_key.filter(|_| app.is_local());
     let loaded = config.plugins().iter().any(|p| p == spec.plugin);
     let items: Vec<Map<String, Value>> = section
         .as_ref()
@@ -464,7 +466,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, spec: &'static Spec) {
                                 item_btn(ui, "Move up", index > 0, "up");
                                 item_btn(ui, "Move down", index + 1 < items.len(), "down");
                             }
-                            if let Some(k) = spec.file_key
+                            if let Some(k) = file_key
                                 && item
                                     .get(k)
                                     .and_then(Value::as_str)
@@ -475,7 +477,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, spec: &'static Spec) {
                             }
                             ui.separator();
                             item_btn(ui, "Delete", true, "delete");
-                            if spec.file_key.is_some() {
+                            if file_key.is_some() {
                                 item_btn(ui, "Delete with response file", true, "delete-file");
                             }
                         };
@@ -497,7 +499,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, spec: &'static Spec) {
                         }
                         for (name, value) in spec.columns {
                             let v = value(item);
-                            if spec.file_key.is_some() && *name == "Target" && !v.is_empty() {
+                            if file_key.is_some() && *name == "Target" && !v.is_empty() {
                                 if ui
                                     .link(egui::RichText::new(&v).monospace())
                                     .on_hover_text("Open in the system editor")

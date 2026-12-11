@@ -235,7 +235,13 @@ pub fn exchange_text(ex: &Exchange) -> String {
 }
 
 /// The row menu (also the inspector's): copy, and the actions on a captured request.
-pub fn row_menu(ui: &mut egui::Ui, ex: &Exchange, desktop_ok: bool, actions: &mut Vec<Action>) {
+pub fn row_menu(
+    ui: &mut egui::Ui,
+    ex: &Exchange,
+    desktop_ok: bool,
+    local: bool,
+    actions: &mut Vec<Action>,
+) {
     let done = ex.res.state == BodyState::Done;
     let mut item = |ui: &mut egui::Ui,
                     label: &str,
@@ -290,7 +296,11 @@ pub fn row_menu(ui: &mut egui::Ui, ex: &Exchange, desktop_ok: bool, actions: &mu
         Some("The response hasn't finished yet."),
     );
     ui.separator();
-    let save_why = crate::compose::cannot_save_auto(ex);
+    let save_why = crate::compose::cannot_save_auto(ex).or_else(|| {
+        (!local).then(|| {
+            "Only for this machine's proxy: the file goes into its ~/.auto-respond.".to_owned()
+        })
+    });
     item(
         ui,
         "Save as auto response",
@@ -347,7 +357,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .collect();
     let rows = app.store.rows();
     let filtered = &app.list.filtered;
-    let running = app.control.proxy().is_some();
+    let running = app.can_send();
+    let local = app.is_local();
     let selected = app.selected;
     let text_color = ui.visuals().text_color();
     let error_color = egui::Color32::from_rgb(214, 69, 69);
@@ -403,7 +414,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 if response.clicked() || response.secondary_clicked() {
                     actions.push(Action::Select(ex.seq));
                 }
-                response.context_menu(|ui| row_menu(ui, ex, running, &mut actions));
+                response.context_menu(|ui| row_menu(ui, ex, running, local, &mut actions));
             });
         });
     if rows.is_empty() {

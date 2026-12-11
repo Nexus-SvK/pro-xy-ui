@@ -5,6 +5,7 @@ mod compose;
 mod control;
 mod decode;
 mod png;
+mod remote;
 mod settings;
 mod store;
 mod ui;
@@ -19,7 +20,7 @@ fn home() -> Option<PathBuf> {
 }
 
 fn usage() -> &'static str {
-    "usage: pro-xy-native [--headless]\n\n  --headless   run only the proxy (no window), like the pro-xy command\n\nConfig: ~/.pro-xyrc.json   Log: ~/pro-xy-logs/pro-xy.log"
+    "usage: pro-xy-native [--headless | --remote http://server:8000]\n\n  --headless       run only the proxy (no window), like the pro-xy command\n  --remote <url>   open the window watching a pro-xy on another machine\n                   (its token from the PRO_XY_TOKEN environment variable)\n\nConfig: ~/.pro-xyrc.json   Log: ~/pro-xy-logs/pro-xy.log"
 }
 
 fn main() -> ExitCode {
@@ -35,10 +36,23 @@ fn main() -> ExitCode {
     if args.iter().any(|a| a == "--headless") {
         return headless(&home);
     }
-    window(&home)
+    let remote = match args.iter().position(|a| a == "--remote") {
+        Some(i) => match args.get(i + 1) {
+            Some(url) => Some(url.clone()),
+            None => {
+                eprintln!(
+                    "--remote needs an address, like http://server:8000\n\n{}",
+                    usage()
+                );
+                return ExitCode::FAILURE;
+            }
+        },
+        None => None,
+    };
+    window(&home, remote)
 }
 
-fn window(home: &std::path::Path) -> ExitCode {
+fn window(home: &std::path::Path, remote: Option<String>) -> ExitCode {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("PRO-XY UI")
@@ -53,7 +67,7 @@ fn window(home: &std::path::Path) -> ExitCode {
         "pro-xy-native",
         options,
         Box::new(move |cc| {
-            ui::App::new(cc, &home)
+            ui::App::new(cc, &home, remote)
                 .map(|app| Box::new(app) as Box<dyn eframe::App>)
                 .map_err(Into::into)
         }),

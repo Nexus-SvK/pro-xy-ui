@@ -289,6 +289,20 @@ impl Store {
                 self.trim();
                 self.finish_body(seq, Side::Request, body[..keep].to_vec());
             }
+            Event::RequestBody { id, body, bytes } => {
+                let limit = self.body_limit;
+                let Some(&seq) = self.live.get(&id) else {
+                    return;
+                };
+                let Some(i) = self.index_of(seq) else { return };
+                let keep = body.len().min(limit);
+                let req = &mut self.rows[i].req;
+                req.bytes = bytes.max(body.len() as u64);
+                req.cut = (keep as u64) < req.bytes;
+                req.flags.clear();
+                req.text = None;
+                self.finish_body(seq, Side::Request, body[..keep].to_vec());
+            }
             Event::Response {
                 id,
                 status,
@@ -455,6 +469,31 @@ mod tests {
         assert_eq!(
             res.flags,
             ["[showing the first 2,048 bytes of 5,000; raise the body limit to keep more]"]
+        );
+    }
+
+    #[test]
+    fn a_request_body_can_arrive_after_the_request() {
+        let mut s = store(10);
+        s.apply(request(1, "http://a.test/form"));
+        s.apply(Event::RequestBody {
+            id: 1,
+            body: Bytes::from(vec![b'z'; 3000]),
+            bytes: 9000,
+        });
+        for _ in 0..200 {
+            s.poll();
+            if s.rows()[0].req.state == BodyState::Done {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let req = &s.rows()[0].req;
+        assert_eq!(req.text.as_deref().map(str::len), Some(2048));
+        assert_eq!(req.bytes, 9000);
+        assert_eq!(
+            req.flags,
+            ["[showing the first 2,048 bytes of 9,000; raise the body limit to keep more]"]
         );
     }
 

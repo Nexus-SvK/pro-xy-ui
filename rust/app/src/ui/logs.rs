@@ -33,6 +33,9 @@ pub fn tail(path: &std::path::Path, n: usize) -> std::io::Result<Vec<String>> {
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let path = pro_xy::config::log_path(&app.home);
+    if !app.is_local() {
+        ui.weak("This machine's log. The remote proxy writes its log on its own machine.");
+    }
     ui.horizontal(|ui| {
         ui.label("Lines");
         if ui

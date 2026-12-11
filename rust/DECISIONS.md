@@ -27,7 +27,7 @@ in the list without effect. Unknown plugin names are logged and skipped.
 Consequences: Third-party Node plugins can't be loaded.
 
 ## ADR-004: No remote API for now
-Status: accepted (2026-12-11)
+Status: superseded by ADR-014 (2026-12-11)
 Decision: No socket.io server; the window watches only its own proxy.
 Consequences: "Connect to a remote proxy" is gone from this branch; it can come back later.
 
@@ -87,3 +87,20 @@ test machine). Without AccessKit 92 MB, without the emoji fonts 91 MB.
 Decision: Keep AccessKit (screen readers) and the emoji fonts (the list's flag icons); accept
 ~2 MB over the target on this machine. Machines with Mesa drivers (Intel graphics) use less.
 Consequences: A further cut would mean a different renderer or toolkit, not settings.
+
+## ADR-014: Watch a remote Node pro-xy
+Status: accepted (2026-12-11); supersedes ADR-004
+Context: The Tauri app can watch a pro-xy on another machine through pro-xy-ws-api 1.x. The
+user asked for the same in the Rust app, for Node pro-xy only (not pro-xy-native --headless).
+Decision: A small socket.io 4 client of our own over a WebSocket (`app/src/remote.rs`):
+Engine.IO 4, connect with `auth.token`, events, and binary events whose attachments carry
+body chunks; no socket.io crate. Remote traffic becomes the same events as the in-process
+proxy's, so the list and inspector don't change; request bodies arrive after the request
+(`Event::RequestBody`). Config edits go out as `configreplace`; "Stop remote proxy" sends
+`kill`. Composer and Replay send through the remote proxy over HTTP. Things that need files
+on the proxy's machine (save as auto response, open or delete response files) stay
+local-only. The token is never saved. This machine's proxy keeps running while a remote one
+is watched; its traffic isn't shown.
+Consequences: pro-xy-native --headless can't be watched remotely: it has no socket API.
+Tested against a real Node pro-xy with pro-xy-ws-api 1.0 and a token (`remote.rs`, test
+`watches_and_edits_a_real_node_pro_xy`).

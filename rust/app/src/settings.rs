@@ -72,6 +72,8 @@ pub struct Settings {
     /// The plugins list (JSON) the user chose to keep despite the recommendation.
     pub kept_plugins: String,
     pub dark: Option<bool>,
+    /// The last remote proxy address used (the token is never saved).
+    pub remote_url: String,
 }
 
 impl Default for Settings {
@@ -90,6 +92,7 @@ impl Default for Settings {
             composer_text: String::new(),
             kept_plugins: String::new(),
             dark: None,
+            remote_url: String::new(),
         }
     }
 }

@@ -21,6 +21,9 @@ pub enum Event {
         headers: Vec<(String, String)>,
         body: Bytes,
     },
+    /// A request's body, when it arrives after the request (from a remote proxy, which
+    /// sends it in pieces). `bytes` is its full size; `body` may hold only the start.
+    RequestBody { id: Id, body: Bytes, bytes: u64 },
     /// The response headers as the client receives them.
     Response {
         id: Id,

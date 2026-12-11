@@ -107,7 +107,7 @@ fn plugins_of(v: &Value) -> Vec<String> {
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
-    let config = match app.control.config() {
+    let config = match app.config() {
         Ok(Some(c)) => c,
         Ok(None) => {
             ui.weak(
@@ -275,13 +275,13 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
                     .confirming
                     .take()
                     .expect("INFALLIBLE: checked above");
-                match app.control.set_config(c.next.clone()) {
+                match app.set_config(c.next.clone()) {
                     Ok(()) => {
                         app.raw.text = format(&c.next);
                         app.raw.base = app.raw.text.clone();
                         app.flash("Config saved.");
                         if c.plugins_changed && app.raw.restart_after {
-                            app.restart();
+                            app.restart_for_plugins();
                         }
                     }
                     Err(e) => app.flash(format!("Not saved: {e}")),
@@ -332,11 +332,11 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
         match action {
             Some(true) => {
                 app.raw.plugins_open = false;
-                if let Ok(Some(c)) = app.control.config() {
+                if let Ok(Some(c)) = app.config() {
                     let mut v = c.value().clone();
                     v["plugins"] = serde_json::json!(RECOMMENDED_PLUGINS);
-                    match app.control.set_config(v) {
-                        Ok(()) => app.restart(),
+                    match app.set_config(v) {
+                        Ok(()) => app.restart_for_plugins(),
                         Err(e) => app.flash(format!("Not saved: {e}")),
                     }
                 }

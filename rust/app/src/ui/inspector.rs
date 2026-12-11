@@ -386,8 +386,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         egui::Sense::click(),
     );
     let mut actions = Vec::new();
-    let running = app.control.proxy().is_some();
-    area.context_menu(|ui| row_menu(ui, &ex, running, &mut actions));
+    let running = app.can_send();
+    let local = app.is_local();
+    area.context_menu(|ui| row_menu(ui, &ex, running, local, &mut actions));
     super::apply_actions(app, ui.ctx(), actions);
 }
 
