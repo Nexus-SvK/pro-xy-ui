@@ -217,6 +217,12 @@ fn yes(args: &Value, k: &str) -> bool {
 }
 
 pub fn call(feed: &Feed, name: &str, args: &Value) -> Result<String, String> {
+    if matches!(
+        name,
+        "status" | "list_requests" | "get_request" | "wait_for_request" | "replay" | "save_case"
+    ) {
+        feed.settle();
+    }
     match name {
         "status" => Ok(status(feed)),
         "list_requests" => list_requests(feed, args),

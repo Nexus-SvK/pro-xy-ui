@@ -20,6 +20,20 @@ pub struct State {
     pub proxy: Option<Value>,
     /// Events the socket dropped because this reader fell behind.
     pub missed: u64,
+    /// History events still to come on this connection (the hello says how many).
+    history_left: u64,
+    /// Connecting was tried at least once (so "no proxy" is an answer, not a guess).
+    tried: bool,
+}
+
+impl State {
+    /// The traffic is as complete as it gets: the history is in, or no proxy answers.
+    fn settled(&self) -> bool {
+        match self.proxy {
+            Some(_) => self.history_left == 0,
+            None => self.tried,
+        }
+    }
 }
 
 /// Shared with the feed thread; `changed` is notified on every event.
@@ -36,6 +50,8 @@ impl Feed {
                 store: Store::new(ROWS, pro_xy::control_socket::HISTORY_BODY, Arc::new(|| {})),
                 proxy: None,
                 missed: 0,
+                history_left: 0,
+                tried: false,
             }),
             changed: Condvar::new(),
             home: home.to_owned(),
@@ -56,14 +72,27 @@ impl Feed {
 
     fn run(&self) {
         loop {
-            if let Some(stream) = connect(&self.home) {
+            let stream = connect(&self.home);
+            let connected = stream.is_some();
+            if let Some(stream) = stream {
                 self.follow(stream);
-                let mut state = self.lock();
-                state.proxy = None;
-                self.changed.notify_all();
             }
-            std::thread::sleep(Duration::from_secs(1));
+            let mut state = self.lock();
+            state.proxy = None;
+            state.history_left = 0;
+            state.tried = true;
+            drop(state);
+            self.changed.notify_all();
+            if !connected {
+                std::thread::sleep(Duration::from_secs(1));
+            }
         }
+    }
+
+    /// Waits (at most 3 s) until the proxy's history has arrived, so a first call sees it and
+    /// `wait_for_request` doesn't take it for new requests.
+    pub fn settle(&self) {
+        let _ = self.wait_for(Duration::from_secs(3), |s| s.settled().then_some(()));
     }
 
     #[cfg(unix)]
@@ -73,11 +102,13 @@ impl Feed {
             let mut state = self.lock();
             if let Some(event) = pro_xy::control_socket::event_from_json(&line) {
                 state.store.apply(event);
+                state.history_left = state.history_left.saturating_sub(1);
             } else if let Ok(v) = serde_json::from_str::<Value>(&line) {
                 match v.get("type").and_then(Value::as_str) {
                     Some("hello") => {
                         // A new connection replays the history: start from it, not on top.
                         state.store.clear();
+                        state.history_left = v.get("history").and_then(Value::as_u64).unwrap_or(0);
                         state.proxy = Some(v);
                     }
                     Some("missed") => {

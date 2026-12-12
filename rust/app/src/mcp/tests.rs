@@ -96,16 +96,14 @@ fn looks_at_traffic_changes_rules_and_sends_requests() {
     // Traffic from before the MCP server started comes from the proxy's history.
     browse(port, "/svc/token");
     let feed = Feed::start(h);
-    let mut listed = None;
-    for _ in 0..50 {
-        let text = ok(&feed, "list_requests", json!({}));
-        if text.contains("GET 200") {
-            listed = Some(text);
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    let listed = listed.expect("the earlier request within 5 s");
+    // Called at once: the history is in, and it isn't taken for a new request.
+    let fresh = ok(
+        &feed,
+        "wait_for_request",
+        json!({"url": "/svc/token", "timeout_secs": 1}),
+    );
+    assert!(fresh.starts_with("No matching request"), "{fresh}");
+    let listed = ok(&feed, "list_requests", json!({}));
     assert!(
         listed.contains("#1  GET 200  http://127.0.0.1:"),
         "{listed}"
