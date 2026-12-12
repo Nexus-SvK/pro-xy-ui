@@ -15,6 +15,9 @@ use pro_xy::events::Event;
 use crate::decode::{DecodeInput, Decoded, decode_body, group_thousands};
 
 pub const DEFAULT_MAX_ROWS: usize = 1000;
+/// The path column of a CONNECT row: the tunnel has no path, and what goes through it is
+/// encrypted.
+pub const TUNNEL_PATH: &str = "(HTTPS tunnel)";
 pub const DEFAULT_BODY_LIMIT: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -263,7 +266,11 @@ impl Store {
             } => {
                 let seq = self.next_seq;
                 self.next_seq += 1;
-                let (host, path) = split_url(&url);
+                let (host, path) = if method == "CONNECT" {
+                    (url.clone(), TUNNEL_PATH.to_owned())
+                } else {
+                    split_url(&url)
+                };
                 let mut req = Body::new();
                 req.bytes = body.len() as u64;
                 let keep = body.len().min(self.body_limit);
@@ -353,6 +360,18 @@ impl Store {
             Side::Request => &mut ex.req,
             Side::Response => &mut ex.res,
         };
+        if ex.method == "CONNECT" && ex.status == Some(200) {
+            body.cut = false; // nothing was kept on purpose: the bytes are encrypted
+            body.flags.push(format!(
+                "[encrypted HTTPS tunnel: {} {}]",
+                group_thousands(body.bytes as usize),
+                if side == Side::Request {
+                    "bytes sent"
+                } else {
+                    "bytes received"
+                }
+            ));
+        }
         if body.aborted {
             body.flags.push("[connection aborted]".to_owned());
         }
@@ -542,5 +561,52 @@ mod tests {
         );
         assert_eq!(split_url("http://a.test"), ("a.test".into(), "/".into()));
         assert_eq!(split_url("/rel"), (String::new(), "/rel".into()));
+    }
+
+    #[test]
+    fn a_tunnel_shows_its_target_and_sizes_but_no_contents() {
+        let mut s = store(10);
+        s.apply(Event::Request {
+            id: 1,
+            method: "CONNECT".into(),
+            url: "example.com:443".into(),
+            orig_url: None,
+            headers: vec![],
+            body: Bytes::new(),
+        });
+        s.apply(Event::Response {
+            id: 1,
+            status: 200,
+            headers: vec![],
+        });
+        s.apply(Event::RequestBody {
+            id: 1,
+            body: Bytes::new(),
+            bytes: 1500,
+        });
+        s.apply(Event::End {
+            id: 1,
+            bytes: 2_000_000,
+            aborted: false,
+        });
+        for _ in 0..200 {
+            s.poll();
+            let r = &s.rows()[0];
+            if r.req.state == BodyState::Done && r.res.state == BodyState::Done {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let ex = &s.rows()[0];
+        assert_eq!(
+            (ex.host.as_str(), ex.path.as_str()),
+            ("example.com:443", TUNNEL_PATH)
+        );
+        assert_eq!((ex.req.bytes, ex.res.bytes), (1500, 2_000_000));
+        assert_eq!(ex.req.flags, ["[encrypted HTTPS tunnel: 1,500 bytes sent]"]);
+        assert_eq!(
+            ex.res.flags,
+            ["[encrypted HTTPS tunnel: 2,000,000 bytes received]"]
+        );
     }
 }

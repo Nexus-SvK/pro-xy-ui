@@ -15,7 +15,11 @@ use tokio::task::JoinHandle;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
     Stopped,
-    Running { port: u16 },
+    /// `open`: other machines can use it (`listenAll`), not only this one.
+    Running {
+        port: u16,
+        open: bool,
+    },
     Failed(String),
 }
 
@@ -81,13 +85,13 @@ impl Control {
             Ok(None) => return Err(StartError::NoConfig(config::config_path(&self.home))),
             Err(e) => return Err(StartError::Other(e.to_string())),
         };
-        let port = config.port();
+        let (port, open) = (config.port(), config.listen_all());
         let proxy = Proxy::new(&self.home, config, false, Some(self.sink.clone()));
         proxy.log_start();
         let runner = proxy.clone();
         self.task = Some(self.runtime.spawn(async move { runner.run().await }));
         self.proxy = Some(proxy);
-        self.status = Status::Running { port };
+        self.status = Status::Running { port, open };
         Ok(())
     }
 
@@ -120,12 +124,14 @@ impl Control {
 
     /// pro-xy's setConfig when running; otherwise just the file.
     pub fn set_config(&mut self, value: serde_json::Value) -> Result<(), String> {
-        let port = Config::from_value(value.clone()).map(|c| c.port()).ok();
+        let listen = Config::from_value(value.clone())
+            .map(|c| (c.port(), c.listen_all()))
+            .ok();
         match &self.proxy {
             Some(p) => {
                 p.set_config(value).map_err(|e| e.to_string())?;
-                if let (Some(port), Status::Running { .. }) = (port, &self.status) {
-                    self.status = Status::Running { port };
+                if let (Some((port, open)), Status::Running { .. }) = (listen, &self.status) {
+                    self.status = Status::Running { port, open };
                 }
                 Ok(())
             }

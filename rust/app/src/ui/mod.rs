@@ -160,6 +160,35 @@ impl App {
         }
     }
 
+    /// `listenAll` in this machine's config: off, only this machine can use the proxy.
+    fn listen_all_checkbox(&mut self, ui: &mut egui::Ui) {
+        let config = match self.control.config() {
+            Ok(Some(c)) => c,
+            _ => return,
+        };
+        let mut open = config.listen_all();
+        let changed = ui
+            .checkbox(&mut open, "Let other machines use the proxy")
+            .on_hover_text(
+                "Off: only this machine can connect (localhost). On: anyone on your network \
+                 can send traffic through it. Saved as \"listenAll\" in the config.",
+            )
+            .changed();
+        if changed {
+            let mut value = config.value().clone();
+            if let Some(obj) = value.as_object_mut() {
+                if open {
+                    obj.insert("listenAll".into(), serde_json::Value::Bool(true));
+                } else {
+                    obj.remove("listenAll");
+                }
+            }
+            if let Err(e) = self.control.set_config(value) {
+                self.flash(format!("Couldn't save the config: {e}"));
+            }
+        }
+    }
+
     /// Whether requests can be sent through the proxy on view (composer, replay).
     pub fn can_send(&self) -> bool {
         match &self.remote {
@@ -328,9 +357,13 @@ impl App {
         }
         ui.horizontal(|ui| {
             let (color, text) = match &self.control.status {
-                Status::Running { port } => (
+                Status::Running { port, open } => (
                     egui::Color32::from_rgb(31, 157, 85),
-                    format!("Proxy running on port {port}"),
+                    if *open {
+                        format!("Proxy running on port {port}, open to other machines")
+                    } else {
+                        format!("Proxy running on localhost:{port}")
+                    },
                 ),
                 Status::Stopped => (egui::Color32::GRAY, "Proxy stopped".to_owned()),
                 Status::Failed(e) => (
@@ -368,6 +401,9 @@ impl App {
                         });
                         self.settings.dark = Some(dark);
                         self.save_settings();
+                    }
+                    if self.is_local() {
+                        self.listen_all_checkbox(ui);
                     }
                     if ui
                         .checkbox(

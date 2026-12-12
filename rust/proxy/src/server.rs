@@ -7,7 +7,7 @@
 
 use std::convert::Infallible;
 use std::io;
-use std::net::SocketAddr;
+use std::net::{Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -25,7 +25,8 @@ use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use serde_json::Value;
-use tokio::net::TcpListener;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 
 use crate::config::{self, Config, ConfigError};
@@ -55,7 +56,23 @@ struct Shared {
     sink: Option<Sink>,
     client: Client<hyper_rustls::HttpsConnector<HttpConnector>, Full<Bytes>>,
     next_id: AtomicU64,
-    port: watch::Sender<u16>,
+    listen: watch::Sender<Listen>,
+}
+
+/// Where the proxy listens: a port, on this machine only or on every interface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Listen {
+    port: u16,
+    all: bool,
+}
+
+impl Listen {
+    fn of(config: &Config) -> Self {
+        Self {
+            port: config.port(),
+            all: config.listen_all(),
+        }
+    }
 }
 
 /// The answer to a request sent with [`Proxy::send`].
@@ -82,7 +99,7 @@ impl Proxy {
             Level::parse(config.log_level()),
             echo_log,
         );
-        let (port, _) = watch::channel(config.port());
+        let (listen, _) = watch::channel(Listen::of(&config));
         Self {
             shared: Arc::new(Shared {
                 home: home.to_owned(),
@@ -92,7 +109,7 @@ impl Proxy {
                 sink,
                 client: Client::builder(TokioExecutor::new()).build(https_connector()),
                 next_id: AtomicU64::new(1),
-                port,
+                listen,
             }),
         }
     }
@@ -128,15 +145,15 @@ impl Proxy {
                 config::config_path(&self.shared.home).display()
             ),
         );
-        let port = config.port();
+        let listen = Listen::of(&config);
         *self
             .shared
             .config
             .write()
             .unwrap_or_else(|e| e.into_inner()) = Arc::new(config);
-        self.shared.port.send_if_modified(|p| {
-            let changed = *p != port;
-            *p = port;
+        self.shared.listen.send_if_modified(|l| {
+            let changed = *l != listen;
+            *l = listen;
             changed
         });
         Ok(())
@@ -168,21 +185,29 @@ impl Proxy {
         }
     }
 
-    /// Serves until the process ends, moving to a new port when the config's port changes.
+    /// Serves until the process ends, moving when the config's port or `listenAll` changes.
     /// Fails when the port can't be opened (in use, say).
     pub async fn run(&self) -> io::Result<()> {
-        let mut port_rx = self.shared.port.subscribe();
+        let mut listen_rx = self.shared.listen.subscribe();
         loop {
-            let port = *port_rx.borrow_and_update();
-            let listener = bind(port).await?;
+            let listen = *listen_rx.borrow_and_update();
+            let port = listen.port;
+            let listeners = bind(listen, &self.shared.log).await?;
             self.shared.log.log(
                 Level::Info,
                 CATEGORY,
-                &format!("Proxy server started on port {port}"),
+                &format!(
+                    "Proxy server started on port {port} ({})",
+                    if listen.all {
+                        "open to other machines"
+                    } else {
+                        "this machine only"
+                    }
+                ),
             );
             loop {
                 tokio::select! {
-                    accepted = listener.accept() => {
+                    accepted = listeners.accept() => {
                         let Ok((stream, _)) = accepted else { continue };
                         let proxy = self.clone();
                         tokio::spawn(async move {
@@ -193,15 +218,21 @@ impl Proxy {
                             let _ = http1::Builder::new()
                                 .preserve_header_case(false)
                                 .serve_connection(TokioIo::new(stream), service)
+                                .with_upgrades()
                                 .await;
                         });
                     }
-                    changed = port_rx.changed() => {
+                    changed = listen_rx.changed() => {
                         if changed.is_err() {
                             return Ok(());
                         }
-                        let new_port = *port_rx.borrow();
-                        self.shared.log.log(Level::Info, CATEGORY, &format!("Restarting due to port change from {port} to {new_port}"));
+                        let new = *listen_rx.borrow();
+                        let why = if new.port == port {
+                            "Restarting: listenAll changed".to_owned()
+                        } else {
+                            format!("Restarting due to port change from {port} to {}", new.port)
+                        };
+                        self.shared.log.log(Level::Info, CATEGORY, &why);
                         self.shared.log.log(Level::Info, CATEGORY, "Proxy server stopped.");
                         break;
                     }
@@ -217,6 +248,9 @@ impl Proxy {
     }
 
     async fn handle(&self, req: hyper::Request<Incoming>) -> hyper::Response<ResBody> {
+        if req.method() == hyper::Method::CONNECT {
+            return self.tunnel(req).await;
+        }
         let (parts, body) = req.into_parts();
         let headers = JsHeaders::from_raw(parts.headers.iter().map(|(k, v)| {
             (
@@ -237,6 +271,81 @@ impl Proxy {
         };
         self.process(parts.method.as_str(), &parts.uri.to_string(), headers, body)
             .await
+    }
+
+    /// HTTPS through the proxy: CONNECT opens a TCP tunnel to host:port and passes the bytes
+    /// both ways without reading them (they are encrypted). Plugins don't apply: there is no
+    /// URL or header inside to change. The window gets one row per tunnel, with the bytes
+    /// sent as the request size and the bytes received as the response size. Node pro-xy
+    /// had no CONNECT handler and dropped the connection.
+    async fn tunnel(&self, mut req: hyper::Request<Incoming>) -> hyper::Response<ResBody> {
+        let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
+        let none = plugins::Response::default();
+        let authority = req.uri().authority().cloned();
+        self.emit(Event::Request {
+            id,
+            method: "CONNECT".to_owned(),
+            url: authority
+                .as_ref()
+                .map_or_else(|| req.uri().to_string(), |a| a.as_str().to_owned()),
+            orig_url: None,
+            headers: req
+                .headers()
+                .iter()
+                .map(|(k, v)| {
+                    (
+                        k.as_str().to_owned(),
+                        String::from_utf8_lossy(v.as_bytes()).into_owned(),
+                    )
+                })
+                .collect(),
+            body: Bytes::new(),
+        });
+        let Some(authority) = authority else {
+            let message = format!("Invalid CONNECT target \"{}\"", req.uri());
+            return self.error_response(id, &message, &none);
+        };
+        let host = authority
+            .host()
+            .trim_start_matches('[')
+            .trim_end_matches(']');
+        let port = authority.port_u16().unwrap_or(443);
+        let upstream = match TcpStream::connect((host, port)).await {
+            Ok(s) => s,
+            Err(e) => return self.error_response(id, &io_error_text(&e, host, port), &none),
+        };
+        self.shared
+            .log
+            .log(Level::Debug, CATEGORY, &format!("Tunnel to {host}:{port}"));
+        let on_upgrade = hyper::upgrade::on(&mut req);
+        self.emit(Event::Response {
+            id,
+            status: 200,
+            headers: Vec::new(),
+        });
+        let sink = self.shared.sink.clone();
+        tokio::spawn(async move {
+            let (up, down, aborted) = match on_upgrade.await {
+                Ok(upgraded) => pipe(TokioIo::new(upgraded), upstream).await,
+                Err(_) => (0, 0, true),
+            };
+            if let Some(sink) = sink {
+                sink.send(Event::RequestBody {
+                    id,
+                    body: Bytes::new(),
+                    bytes: up,
+                });
+                sink.send(Event::End {
+                    id,
+                    bytes: down,
+                    aborted,
+                });
+            }
+        });
+        let body = Full::new(Bytes::new())
+            .map_err(|never| match never {})
+            .boxed();
+        build_response(200, None, &none.headers, body)
     }
 
     /// Sends a request through the proxy without a network hop (composer, replay): the same
@@ -537,17 +646,7 @@ fn node_like_error(e: &hyper_util::client::legacy::Error, target: &url::Url) -> 
     let mut source: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(e);
     while let Some(s) = source {
         if let Some(io) = s.downcast_ref::<io::Error>() {
-            return match io.kind() {
-                io::ErrorKind::ConnectionRefused => format!("connect ECONNREFUSED {host}:{port}"),
-                io::ErrorKind::ConnectionReset => "socket hang up".to_owned(),
-                io::ErrorKind::TimedOut => format!("connect ETIMEDOUT {host}:{port}"),
-                _ if io.to_string().contains("failed to lookup")
-                    || io.to_string().contains("Name or service not known") =>
-                {
-                    format!("getaddrinfo ENOTFOUND {host}")
-                }
-                _ => io.to_string(),
-            };
+            return io_error_text(io, host, port);
         }
         if s.to_string().contains("dns error") {
             return format!("getaddrinfo ENOTFOUND {host}");
@@ -555,6 +654,76 @@ fn node_like_error(e: &hyper_util::client::legacy::Error, target: &url::Url) -> 
         source = s.source();
     }
     e.to_string()
+}
+
+fn io_error_text(io: &io::Error, host: &str, port: u16) -> String {
+    match io.kind() {
+        io::ErrorKind::ConnectionRefused => format!("connect ECONNREFUSED {host}:{port}"),
+        io::ErrorKind::ConnectionReset => "socket hang up".to_owned(),
+        io::ErrorKind::TimedOut => format!("connect ETIMEDOUT {host}:{port}"),
+        _ if io.to_string().contains("failed to lookup")
+            || io.to_string().contains("Name or service not known") =>
+        {
+            format!("getaddrinfo ENOTFOUND {host}")
+        }
+        _ => io.to_string(),
+    }
+}
+
+/// Passes bytes both ways until both sides are done; returns the bytes sent up, the bytes
+/// received, and whether the tunnel broke (a reset or error, rather than both sides closing).
+/// One side closing lets the other finish (half-close); an error ends both.
+async fn pipe<C>(client: C, upstream: TcpStream) -> (u64, u64, bool)
+where
+    C: AsyncRead + AsyncWrite + Unpin,
+{
+    let (up, down) = (AtomicU64::new(0), AtomicU64::new(0));
+    let (mut client_read, mut client_write) = tokio::io::split(client);
+    let (mut up_read, mut up_write) = upstream.into_split();
+    let to_server = copy_counting(&mut client_read, &mut up_write, &up);
+    let to_client = copy_counting(&mut up_read, &mut client_write, &down);
+    tokio::pin!(to_server, to_client);
+    let (mut server_done, mut client_done) = (false, false);
+    let mut broke = false;
+    while !(server_done && client_done) {
+        let ok = tokio::select! {
+            ok = &mut to_server, if !server_done => { server_done = true; ok }
+            ok = &mut to_client, if !client_done => { client_done = true; ok }
+        };
+        if !ok {
+            broke = true;
+            break;
+        }
+    }
+    (
+        up.load(Ordering::Relaxed),
+        down.load(Ordering::Relaxed),
+        broke,
+    )
+}
+
+/// Copies until end of file (then closes the writing side); false on an error.
+async fn copy_counting<R, W>(from: &mut R, to: &mut W, count: &AtomicU64) -> bool
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    let mut buf = vec![0u8; 16 * 1024];
+    loop {
+        match from.read(&mut buf).await {
+            Ok(0) => {
+                let _ = to.shutdown().await;
+                return true;
+            }
+            Ok(n) => {
+                if to.write_all(&buf[..n]).await.is_err() {
+                    return false;
+                }
+                count.fetch_add(n as u64, Ordering::Relaxed);
+            }
+            Err(_) => return false,
+        }
+    }
 }
 
 /// Node's status texts where they differ from hyper's (Node's res.statusMessage).
@@ -569,16 +738,66 @@ fn node_status_text(status: u16) -> Option<&'static str> {
     })
 }
 
-/// Binds `[::]:port` (IPv4 too, like Node's `listen(port)`), else `0.0.0.0:port`.
-async fn bind(port: u16) -> io::Result<TcpListener> {
-    match TcpListener::bind(SocketAddr::from(([0u16; 8], port))).await {
-        Ok(l) => Ok(l),
-        Err(e) if e.kind() == io::ErrorKind::AddrInUse => Err(io::Error::new(
+/// The open listening sockets: one, or two for this machine only (IPv4 and IPv6 loopback).
+struct Listeners {
+    main: TcpListener,
+    extra: Option<TcpListener>,
+}
+
+impl Listeners {
+    async fn accept(&self) -> io::Result<(TcpStream, SocketAddr)> {
+        match &self.extra {
+            Some(extra) => tokio::select! {
+                a = self.main.accept() => a,
+                a = extra.accept() => a,
+            },
+            None => self.main.accept().await,
+        }
+    }
+}
+
+fn in_use(port: u16, e: io::Error) -> io::Error {
+    if e.kind() == io::ErrorKind::AddrInUse {
+        io::Error::new(
             e.kind(),
             format!("Port {port} is already in use (listen EADDRINUSE)"),
-        )),
-        Err(_) => TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], port))).await,
+        )
+    } else {
+        e
     }
+}
+
+/// Every interface: `[::]:port` (IPv4 too, like Node's `listen(port)`), else `0.0.0.0:port`.
+/// This machine only: `127.0.0.1:port`, and `[::1]:port` where IPv6 is available, because
+/// browsers may try `localhost` as ::1 first.
+async fn bind(listen: Listen, log: &Logger) -> io::Result<Listeners> {
+    let port = listen.port;
+    if listen.all {
+        let main = match TcpListener::bind(SocketAddr::from(([0u16; 8], port))).await {
+            Ok(l) => l,
+            Err(e) if e.kind() == io::ErrorKind::AddrInUse => return Err(in_use(port, e)),
+            Err(_) => TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], port)))
+                .await
+                .map_err(|e| in_use(port, e))?,
+        };
+        return Ok(Listeners { main, extra: None });
+    }
+    let main = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port)))
+        .await
+        .map_err(|e| in_use(port, e))?;
+    let extra = match TcpListener::bind(SocketAddr::from((Ipv6Addr::LOCALHOST, port))).await {
+        Ok(l) => Some(l),
+        Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
+            log.log(
+                Level::Warn,
+                CATEGORY,
+                &format!("[::1]:{port} is in use by another program; listening on 127.0.0.1 only"),
+            );
+            None
+        }
+        Err(_) => None, // no IPv6 on this machine
+    };
+    Ok(Listeners { main, extra })
 }
 
 /// The upstream body, passed through while its pieces are reported to the window.

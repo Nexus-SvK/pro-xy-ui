@@ -43,7 +43,7 @@ Bugs of the plugins are kept (a port keeps behaviour); each is listed in `KNOWN-
 separately with the user's yes.
 
 ## ADR-006: HTTP only, like pro-xy
-Status: accepted (2026-12-11)
+Status: superseded by ADR-016 (2026-12-12)
 Decision: No CONNECT tunnelling. A CONNECT request gets what Node's HTTP server answers.
 
 ## ADR-007: Cases come from a comparison harness, not `rust-anything app record`
@@ -104,3 +104,29 @@ is watched; its traffic isn't shown.
 Consequences: pro-xy-native --headless can't be watched remotely: it has no socket API.
 Tested against a real Node pro-xy with pro-xy-ws-api 1.0 and a token (`remote.rs`, test
 `watches_and_edits_a_real_node_pro_xy`).
+
+## ADR-015: Listen on this machine only unless the config says otherwise
+Status: accepted (2026-12-12); fixes KNOWN-BUGS #5 with the user's yes
+Context: Node pro-xy listened on every interface (`listen(port)`), so anyone on the network
+could send traffic through it, including on a work laptop.
+Decision: By default the proxy listens on 127.0.0.1 and, where IPv6 is available, ::1
+(browsers may try `localhost` as ::1 first; if another program holds [::1]:port, a warning is
+logged and 127.0.0.1 alone is used). `"listenAll": true` in `~/.pro-xyrc.json` listens on
+every interface as before. The window has a checkbox for it ("Open…" menu) and says in the
+status bar which one is in use; changing it moves the listener like a port change does.
+Consequences: Node pro-xy ignores the new key. A remote machine that used this proxy needs
+`"listenAll": true`. The equivalence cases connect over 127.0.0.1, so they are unaffected.
+
+## ADR-016: Tunnel HTTPS (CONNECT) without reading it
+Status: accepted (2026-12-12); supersedes ADR-006
+Context: With only plain HTTP, a browser pointed at the proxy can't open `https://` sites, so
+the proxy had to be switched on and off by hand. Node pro-xy dropped CONNECT connections.
+Decision: A CONNECT request opens a TCP connection to its host:port (443 when missing) and
+the proxy passes bytes both ways without reading them. Plugins don't run on tunnels (the URL,
+headers and bodies inside are encrypted). The window shows one row per tunnel: host:port,
+"(HTTPS tunnel)" as the path, bytes sent and received as the sizes, a note instead of
+contents. A target that can't be reached answers 502 with Node's wording
+(`connect ECONNREFUSED host:port`). One side closing lets the other finish; an error ends both.
+Consequences: Rewriting HTTPS traffic (URL replace, auto responder on https:// URLs) needs
+decryption with a CA certificate the user installs: not done, a separate, larger change.
+Tested in `proxy/tests/tunnel.rs`.

@@ -17,7 +17,8 @@ window rewritten in egui, in one process. No Node.js, no WebKit, no socket in be
 | pro-xy-native `--headless` | 4 MB | 6 MB |
 
 **Behaviour:** the proxy matches Node pro-xy on 56 recorded cases (`equivalence/`), plugin bugs
-included ([KNOWN-BUGS.md](KNOWN-BUGS.md)).
+included ([KNOWN-BUGS.md](KNOWN-BUGS.md)). Two deliberate differences: it listens on this machine
+only by default, and it tunnels HTTPS (below).
 
 | Folder | What |
 | --- | --- |
@@ -48,6 +49,15 @@ packaging/build-package.sh target/release/pro-xy-native # any x86_64 Linux, inst
 
 The package is `pro-xy-native`, separate from the Tauri app's `pro-xy-ui`, so both can be installed.
 OpenGL, Wayland and X11 libraries are loaded at run time and listed as dependencies in `app/Cargo.toml`.
+
+**Who can use the proxy:** only this machine (127.0.0.1 and ::1) by default. To let other
+machines send traffic through it, tick "Let other machines use the proxy" in the "Open…" menu,
+or put `"listenAll": true` in `~/.pro-xyrc.json` (ADR-015).
+
+**HTTPS:** `https://` requests pass through as encrypted tunnels (CONNECT), so a browser set to
+use the proxy keeps working. The list shows each tunnel's host and sizes but not its contents,
+and the plugins don't apply to it: URL replace and the auto responder work on `http://` only
+(ADR-016).
 
 **Watching a pro-xy on another machine:** "Remote…" in the top bar, or
 `PRO_XY_TOKEN=… pro-xy-native --remote http://server:8000`. The other machine runs Node pro-xy

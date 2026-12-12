@@ -92,6 +92,12 @@ impl Config {
             .unwrap_or(DEFAULT_PORT)
     }
 
+    /// `"listenAll": true` opens the proxy to other machines. Without it the proxy listens on
+    /// this machine only (127.0.0.1 and ::1); Node pro-xy listened on every interface.
+    pub fn listen_all(&self) -> bool {
+        truthy(self.value.get("listenAll"))
+    }
+
     pub fn plugins(&self) -> Vec<String> {
         self.value
             .get("plugins")

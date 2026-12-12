@@ -19,7 +19,8 @@ plugins).
 | 4 | Composer, replay, logs, start/stop, title | done |
 | 5 | Memory check, packaging, CI | done |
 | 6 | Watch a remote Node pro-xy (ADR-014) | done |
+| 7 | Listen on this machine only (ADR-015), tunnel HTTPS (ADR-016) | done |
 
 Status (2026-12-11): all waves done. Window checked by screenshots on Fedora and on a clean Ubuntu 22.04 (Mesa). Memory: ~95 MB idle, ~102 MB with 1,000 requests kept, against ~245/~357 MB before (README.md). The Rust proxy matches Node pro-xy on all 56 cases (`node equivalence/run.mjs check target/debug/pro-xy-native`). Kept bugs: [KNOWN-BUGS.md](KNOWN-BUGS.md).
 
-Out of scope (ADR-003, ADR-006, ADR-014): Node plugins, HTTPS tunnelling, watching pro-xy-native --headless remotely.
+Out of scope (ADR-003, ADR-014, ADR-016): Node plugins, decrypting HTTPS, watching pro-xy-native --headless remotely.
