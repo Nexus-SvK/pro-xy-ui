@@ -168,7 +168,7 @@ fn kind(name: &str) -> Result<&'static Kind, String> {
         })
 }
 
-fn help() -> String {
+pub fn help() -> String {
     let mut out = String::from(
         "pro-xy-native rules                     list every rule, numbered, with problems
 pro-xy-native rules list [KIND]          the same, for one kind
@@ -359,7 +359,45 @@ fn index(n: Option<&String>, len: usize, k: &Kind) -> Result<usize, String> {
     Ok(n - 1)
 }
 
+/// What a `rules` command printed: its answer, notes and warnings, and whether it succeeded.
+pub struct Outcome {
+    pub out: String,
+    pub notes: String,
+    pub ok: bool,
+}
+
 pub fn run(args: &[String], home: &Path) -> Result<ExitCode, String> {
+    let o = execute(args, home)?;
+    print!("{}", o.out);
+    eprint!("{}", o.notes);
+    Ok(if o.ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+/// Runs a `rules` command without printing (for `pro-xy-native mcp`, ADR-024).
+pub fn execute(args: &[String], home: &Path) -> Result<Outcome, String> {
+    let mut out = String::new();
+    let mut notes = String::new();
+    let ok = execute_into(args, home, &mut out, &mut notes)?;
+    Ok(Outcome { out, notes, ok })
+}
+
+fn execute_into(
+    args: &[String],
+    home: &Path,
+    out: &mut String,
+    notes: &mut String,
+) -> Result<bool, String> {
+    use std::fmt::Write as _;
+    macro_rules! say {
+        ($($a:tt)*) => {{ let _ = writeln!(out, $($a)*); }};
+    }
+    macro_rules! note {
+        ($($a:tt)*) => {{ let _ = writeln!(notes, $($a)*); }};
+    }
     let all_switches: Vec<&str> = KINDS
         .iter()
         .flat_map(|k| k.switches.iter().map(|(o, _)| *o))
@@ -367,36 +405,36 @@ pub fn run(args: &[String], home: &Path) -> Result<ExitCode, String> {
         .collect();
     let a = Args::parse(args, &all_switches)?;
     if a.has("help") || a.words.first().map(String::as_str) == Some("help") {
-        println!("{}", help());
-        return Ok(ExitCode::SUCCESS);
+        say!("{}", help());
+        return Ok(true);
     }
     let action = a.words.first().map_or("list", String::as_str);
     let mut config = load(home)?;
     match action {
         "list" => {
             let only = a.words.get(1).map(|w| kind(w)).transpose()?;
-            let mut out = String::new();
-            list(&config, only, &mut out);
-            if out.is_empty() {
-                out =
+            let mut text = String::new();
+            list(&config, only, &mut text);
+            if text.is_empty() {
+                text =
                     "No rules yet. Add one with `pro-xy-native rules add …` (see --help).\n".into();
             }
-            print!("{out}");
-            Ok(ExitCode::SUCCESS)
+            out.push_str(&text);
+            Ok(true)
         }
         "check" => {
             let problems = check::problems(&config);
             if problems.is_empty() {
-                println!("All rules look fine.");
-                return Ok(ExitCode::SUCCESS);
+                say!("All rules look fine.");
+                return Ok(true);
             }
             for p in &problems {
                 match p.rule {
-                    Some(i) => println!("{} rule {}: {}", p.plugin, i + 1, p.message),
-                    None => println!("{}: {}", p.plugin, p.message),
+                    Some(i) => say!("{} rule {}: {}", p.plugin, i + 1, p.message),
+                    None => say!("{}: {}", p.plugin, p.message),
                 }
             }
-            Ok(ExitCode::FAILURE)
+            Ok(false)
         }
         "add" => {
             let k = kind(
@@ -432,7 +470,7 @@ pub fn run(args: &[String], home: &Path) -> Result<ExitCode, String> {
                     config::auto_respond_dir(home).join(t)
                 };
                 if !path.exists() {
-                    eprintln!(
+                    note!(
                         "note: there is no file at {} yet; the rule is skipped until there is",
                         path.display()
                     );
@@ -442,14 +480,14 @@ pub fn run(args: &[String], home: &Path) -> Result<ExitCode, String> {
             let at = if a.has("first") { 0 } else { items.len() };
             items.insert(at, Value::Object(rule.clone()));
             for p in problems.iter().filter(|p| !p.skipped || a.has("force")) {
-                eprintln!("warning: {}", problem_text(p));
+                note!("warning: {}", problem_text(p));
             }
             if let Some(note) = not_loaded_note(&config, k) {
-                eprintln!("{note}");
+                note!("{note}");
             }
             save(home, config)?;
-            println!("Added {} rule {}: {}", k.name, at + 1, (k.describe)(&rule));
-            Ok(ExitCode::SUCCESS)
+            say!("Added {} rule {}: {}", k.name, at + 1, (k.describe)(&rule));
+            Ok(true)
         }
         "remove" | "delete" => {
             let k = kind(a.words.get(1).ok_or("remove which kind of rule?")?)?;
@@ -460,8 +498,8 @@ pub fn run(args: &[String], home: &Path) -> Result<ExitCode, String> {
             let text = gone
                 .as_object()
                 .map_or_else(|| gone.to_string(), |r| (k.describe)(r));
-            println!("Removed {} rule {}: {text}", k.name, i + 1);
-            Ok(ExitCode::SUCCESS)
+            say!("Removed {} rule {}: {text}", k.name, i + 1);
+            Ok(true)
         }
         "enable" | "disable" => {
             let on = action == "enable";
@@ -475,11 +513,11 @@ pub fn run(args: &[String], home: &Path) -> Result<ExitCode, String> {
                 items_mut(&mut config, k)?;
                 config[k.plugin]["disabled"] = (!on).into();
                 save(home, config)?;
-                println!("{} {}d", k.name, action);
+                say!("{} {}d", k.name, action);
                 if let Some(note) = not_loaded_note(&load(home)?, k) {
-                    eprintln!("{note}");
+                    note!("{note}");
                 }
-                return Ok(ExitCode::SUCCESS);
+                return Ok(true);
             }
             let items = items_mut(&mut config, k)?;
             let i = index(a.words.get(2), items.len(), k)?;
@@ -487,8 +525,8 @@ pub fn run(args: &[String], home: &Path) -> Result<ExitCode, String> {
                 r.insert("disabled".into(), (!on).into());
             }
             save(home, config)?;
-            println!("{} rule {} {}d", k.name, i + 1, action);
-            Ok(ExitCode::SUCCESS)
+            say!("{} rule {} {}d", k.name, i + 1, action);
+            Ok(true)
         }
         "forwarded-headers" => {
             let on = match a.words.get(1).map(String::as_str) {
@@ -500,11 +538,11 @@ pub fn run(args: &[String], home: &Path) -> Result<ExitCode, String> {
             items_mut(&mut config, k)?;
             config[k.plugin]["forwardedHeaders"] = on.into();
             save(home, config)?;
-            println!(
+            say!(
                 "Replaced requests {} X-Forwarded-Host/-Proto/-Port.",
                 if on { "now carry" } else { "no longer carry" }
             );
-            Ok(ExitCode::SUCCESS)
+            Ok(true)
         }
         other => Err(format!("unknown action {other:?}\n\n{}", help())),
     }

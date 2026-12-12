@@ -6,11 +6,11 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::process::ExitCode;
 
-mod rules;
+pub mod rules;
 mod service;
-mod tail;
+pub mod tail;
 
-pub const COMMANDS: [&str; 4] = ["tail", "status", "rules", "service"];
+pub const COMMANDS: [&str; 5] = ["tail", "status", "rules", "service", "mcp"];
 
 pub fn usage() -> &'static str {
     "Commands for terminals (also over SSH):
@@ -22,7 +22,10 @@ pub fn usage() -> &'static str {
   pro-xy-native rules [list|check|add|remove|enable|disable] …
                    list and edit rules in ~/.pro-xyrc.json (pro-xy-native rules --help)
   pro-xy-native service [install [--at-boot]|uninstall|status|print]
-                   run --headless in the background as a systemd user service"
+                   run --headless in the background as a systemd user service
+  pro-xy-native mcp
+                   an MCP server for AI assistants on the running pro-xy: traffic,
+                   HTTPS checks, rules (claude mcp add pro-xy -- pro-xy-native mcp)"
 }
 
 /// Arguments after the command: words, `--name value` options, and `--switch`es.
@@ -79,6 +82,7 @@ pub fn run(command: &str, rest: &[String], home: &Path) -> ExitCode {
         "status" => status(home),
         "rules" => rules::run(rest, home),
         "service" => service::run(rest),
+        "mcp" => crate::mcp::run(rest, home),
         _ => Err(format!("unknown command {command}")),
     };
     match result {

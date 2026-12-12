@@ -32,6 +32,7 @@ plugins).
 | 17 | HTTPS decryption with local Root CA and Export HAR file-save dialog (ADR-021) | done |
 | 18 | Terminal commands (tail, status, rules) and a systemd user service (ADR-022) | done |
 | 19 | X-Forwarded headers for replaced requests, for OAuth2 logins (ADR-023) | done |
+| 20 | MCP server for AI assistants, proxy history (ADR-024) | done |
 
 Status (2026-12-12): all waves done. Window checked by screenshots on Fedora and on a clean Ubuntu 22.04 (Mesa). Memory: ~95 MB idle, ~102 MB with 1,000 requests kept, against ~245/~357 MB before (README.md). The Rust proxy matches all 58 cases (`node equivalence/run.mjs check target/debug/pro-xy-native`), 7 of them against a fixed Node bug instead of Node's recording (2026-12-12). Kept and fixed bugs: [KNOWN-BUGS.md](KNOWN-BUGS.md).
 

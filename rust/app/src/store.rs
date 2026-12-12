@@ -108,7 +108,7 @@ pub fn media_type(headers: &[(String, String)]) -> String {
         .to_ascii_lowercase()
 }
 
-fn charset(headers: &[(String, String)]) -> Option<String> {
+pub fn charset(headers: &[(String, String)]) -> Option<String> {
     let ct = header(headers, "content-type")?;
     let at = ct.to_ascii_lowercase().find("charset=")?;
     Some(

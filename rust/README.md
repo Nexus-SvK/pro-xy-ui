@@ -73,6 +73,19 @@ browser asked for as X-Forwarded-Host, -Proto and -Port. Spring Boot uses them w
 `redirect_uri`; with HTTPS decryption you can browse the real dev address and replace only the
 API path, so the URI it already allows keeps working (ADR-023).
 
+**With an AI assistant (MCP):** `pro-xy-native mcp` lets an assistant such as Claude Code look
+at the running proxy's traffic (including its last 500 requests), wait for a request while you
+reproduce a problem, check why a browser refuses an HTTPS certificate, read the log, change
+rules and options, and send or replay requests:
+
+```bash
+claude mcp add pro-xy -- pro-xy-native mcp
+claude mcp add pro-xy-work -- ssh work-pc pro-xy-native mcp   # a proxy on another machine
+```
+
+Cookies, tokens, OAuth codes and credential headers are masked in what it returns unless you
+let it ask with `reveal: true` (ADR-024).
+
 **From a terminal (also over SSH):**
 
 ```bash

@@ -194,7 +194,7 @@ fn generate_ca_pem() -> Result<(String, String), String> {
     Ok((cert.pem(), key_pair.serialize_pem()))
 }
 
-fn pem_cert_to_der(cert_pem: &str) -> Result<CertificateDer<'static>, String> {
+pub fn pem_cert_to_der(cert_pem: &str) -> Result<CertificateDer<'static>, String> {
     let mut reader = std::io::Cursor::new(cert_pem.as_bytes());
     let mut certs = Vec::new();
     let mut in_block = false;
@@ -276,6 +276,57 @@ fn write_private_key(path: &Path, key_pem: &str) -> Result<(), String> {
     }
     file.write_all(key_pem.as_bytes())
         .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// SHA-256 of a certificate, as browsers show it: upper-case hex pairs joined by colons.
+pub fn fingerprint(der: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, der)
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+/// A certificate's subject, issuer, names, validity and fingerprint, for `httpsCheck`.
+pub fn describe(der: &[u8]) -> serde_json::Value {
+    let Ok((_, cert)) = x509_parser::parse_x509_certificate(der) else {
+        return serde_json::json!({"error": "not a certificate x509-parser can read"});
+    };
+    let names: Vec<String> = cert
+        .subject_alternative_name()
+        .ok()
+        .flatten()
+        .map(|san| {
+            san.value
+                .general_names
+                .iter()
+                .map(|n| match n {
+                    x509_parser::extensions::GeneralName::DNSName(d) => (*d).to_owned(),
+                    x509_parser::extensions::GeneralName::IPAddress(ip) => match ip.len() {
+                        4 => std::net::Ipv4Addr::from(<[u8; 4]>::try_from(*ip).unwrap_or([0; 4]))
+                            .to_string(),
+                        16 => {
+                            std::net::Ipv6Addr::from(<[u8; 16]>::try_from(*ip).unwrap_or([0; 16]))
+                                .to_string()
+                        }
+                        _ => format!("{ip:?}"),
+                    },
+                    other => format!("{other}"),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let validity = cert.validity();
+    serde_json::json!({
+        "subject": cert.subject().to_string(),
+        "issuer": cert.issuer().to_string(),
+        "names": names,
+        "notBefore": validity.not_before.to_string(),
+        "notAfter": validity.not_after.to_string(),
+        "isCa": cert.is_ca(),
+        "sha256": fingerprint(der),
+    })
 }
 
 #[cfg(test)]

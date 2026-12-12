@@ -6,6 +6,7 @@ mod compose;
 mod control;
 mod decode;
 mod export;
+mod mcp;
 mod png;
 mod remote;
 mod search;

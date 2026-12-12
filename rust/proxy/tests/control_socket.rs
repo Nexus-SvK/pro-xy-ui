@@ -138,3 +138,120 @@ async fn a_live_socket_is_kept_and_a_stale_one_replaced() {
         .unwrap();
     assert!(line.contains("\"port\""), "{line}");
 }
+
+/// A target that answers every request with "hello".
+async fn hello_target() -> u16 {
+    let target = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = target.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let (mut s, _) = target.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf).await;
+            let _ = s
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 5\r\n\r\nhello",
+                )
+                .await;
+        }
+    });
+    port
+}
+
+async fn ask_json(home: &std::path::Path, request: serde_json::Value) -> serde_json::Value {
+    let mut s = UnixStream::connect(socket_path(home)).await.unwrap();
+    s.write_all(format!("{request}\n").as_bytes())
+        .await
+        .unwrap();
+    let mut line = String::new();
+    tokio::time::timeout(
+        Duration::from_secs(15),
+        BufReader::new(s).read_line(&mut line),
+    )
+    .await
+    .expect("no answer within 15 s")
+    .unwrap();
+    serde_json::from_str(&line).unwrap()
+}
+
+#[tokio::test]
+async fn sends_through_the_proxy_and_a_late_reader_gets_the_history() {
+    let home = tempfile::tempdir().unwrap();
+    let _proxy = running(home.path(), free_port()).await;
+    let tport = hello_target().await;
+    let sent = ask_json(
+        home.path(),
+        serde_json::json!({"cmd": "send", "method": "POST", "url": format!("http://127.0.0.1:{tport}/before"),
+                           "headers": [["content-type", "text/plain"]], "body": "aGk="}),
+    )
+    .await;
+    assert_eq!(sent["status"], 200, "{sent}");
+    assert_eq!(sent["body"], "aGVsbG8=", "hello");
+
+    // Connecting after it, with history: the request comes first, then live events.
+    let mut s = UnixStream::connect(socket_path(home.path())).await.unwrap();
+    s.write_all(b"{\"cmd\":\"events\",\"history\":true}\n")
+        .await
+        .unwrap();
+    let mut events = BufReader::new(s);
+    let mut line = String::new();
+    events.read_line(&mut line).await.unwrap();
+    let hello: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert!(hello["history"].as_u64().unwrap() >= 4, "{hello}");
+    let mut got = Vec::new();
+    while !got.iter().any(|e| matches!(e, Event::End { .. })) {
+        line.clear();
+        tokio::time::timeout(Duration::from_secs(5), events.read_line(&mut line))
+            .await
+            .expect("history within 5 s")
+            .unwrap();
+        got.extend(event_from_json(line.trim()));
+    }
+    assert!(matches!(&got[0], Event::Request { method, url, body, .. }
+            if method == "POST" && url.ends_with("/before") && body.as_ref() == b"hi"));
+    // Without "history", only what comes next.
+    let mut live = ask(home.path(), "events").await;
+    line.clear();
+    live.read_line(&mut line).await.unwrap();
+    assert!(line.contains("\"history\":0"), "{line}");
+}
+
+#[tokio::test]
+async fn https_check_describes_the_ca_and_the_certificate_browsers_get() {
+    let home = tempfile::tempdir().unwrap();
+    let proxy = running(home.path(), free_port()).await;
+    let closed = free_port();
+    // Decryption off and no CA: none is made by asking.
+    let off = ask_json(
+        home.path(),
+        serde_json::json!({"cmd": "httpsCheck", "host": "127.0.0.1", "port": closed}),
+    )
+    .await;
+    assert_eq!(off["decryptHttps"], false);
+    assert!(off["ca"].is_null(), "{off}");
+    assert!(!pro_xy::tls::ca_cert_path(home.path()).exists());
+    assert_eq!(off["upstream"]["verified"], false);
+    assert!(
+        off["upstream"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("connect"),
+        "{off}"
+    );
+
+    let mut value = proxy.config().value().clone();
+    value["decryptHttps"] = true.into();
+    proxy.set_config(value).unwrap();
+    let on = ask_json(
+        home.path(),
+        serde_json::json!({"cmd": "httpsCheck", "host": "shop.example.test", "port": closed}),
+    )
+    .await;
+    let ca = &on["ca"];
+    assert_eq!(ca["isCa"], true, "{on}");
+    assert_eq!(ca["sha256"].as_str().unwrap().len(), 32 * 3 - 1);
+    let leaf = &on["leaf"];
+    assert_eq!(leaf["issuer"], ca["subject"], "signed by the CA: {on}");
+    assert_eq!(leaf["names"], serde_json::json!(["shop.example.test"]));
+    assert_eq!(leaf["isCa"], false);
+}

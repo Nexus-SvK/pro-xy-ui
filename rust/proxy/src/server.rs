@@ -197,6 +197,51 @@ impl Proxy {
         Ok(ca)
     }
 
+    /// What decrypting HTTPS for `host` involves, for `pro-xy-native mcp` (ADR-024): this
+    /// proxy's CA (whose fingerprint a browser must trust), the certificate it gives browsers
+    /// for the host, and whether the real server's certificate checks out (a TLS handshake
+    /// only, no request). Doesn't create a CA when decryption is off and there is none.
+    pub async fn https_check(&self, host: &str, port: u16) -> Value {
+        let config = self.config();
+        let ca_path = crate::tls::ca_cert_path(&self.shared.home);
+        let mut out = serde_json::json!({
+            "host": host,
+            "port": port,
+            "decryptHttps": config.decrypt_https(),
+            "caPath": ca_path.display().to_string(),
+        });
+        if host.is_empty() {
+            out["error"] = "no host given".into();
+            return out;
+        }
+        if config.decrypt_https() || ca_path.is_file() {
+            match self.ensure_ca() {
+                Ok(ca) => {
+                    out["ca"] = crate::tls::describe(ca.ca_cert_der());
+                    out["leaf"] = match ca.cert_for(host) {
+                        Ok(key) => key
+                            .cert
+                            .first()
+                            .map_or(Value::Null, |c| crate::tls::describe(c)),
+                        Err(e) => serde_json::json!({"error": e}),
+                    };
+                }
+                Err(e) => out["ca"] = serde_json::json!({"error": e}),
+            }
+        } else {
+            out["ca"] = Value::Null;
+            out["note"] = "No CA yet: it is created when HTTPS decryption is switched on.".into();
+        }
+        let extra = self
+            .shared
+            .extra_roots
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        out["upstream"] = upstream_check(host, port, extra).await;
+        out
+    }
+
     pub fn home(&self) -> &Path {
         &self.shared.home
     }
@@ -992,16 +1037,66 @@ fn untrusted_certificate(
     None
 }
 
+/// A TLS handshake with the real server, checked as decrypted requests are.
+async fn upstream_check(
+    host: &str,
+    port: u16,
+    extra: Vec<rustls::pki_types::CertificateDer<'static>>,
+) -> Value {
+    let (tls, _) = verifying_tls(extra);
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(tls));
+    let Ok(name) = rustls::pki_types::ServerName::try_from(host.to_owned()) else {
+        return serde_json::json!({"verified": false, "error": format!("{host:?} is not a host name")});
+    };
+    let attempt = async {
+        let tcp = tokio::net::TcpStream::connect((host, port))
+            .await
+            .map_err(|e| format!("connect {host}:{port}: {e}"))?;
+        connector
+            .connect(name, tcp)
+            .await
+            .map_err(|e| e.to_string())
+    };
+    match tokio::time::timeout(std::time::Duration::from_secs(8), attempt).await {
+        Err(_) => {
+            serde_json::json!({"verified": false, "error": format!("no answer from {host}:{port} in 8 s")})
+        }
+        Ok(Err(e)) => serde_json::json!({"verified": false, "error": e}),
+        Ok(Ok(stream)) => {
+            let certificate = stream
+                .get_ref()
+                .1
+                .peer_certificates()
+                .and_then(|c| c.first())
+                .map_or(Value::Null, |c| crate::tls::describe(c));
+            serde_json::json!({"verified": true, "certificate": certificate})
+        }
+    }
+}
+
 /// An HTTPS connector that checks certificates against the system's trusted roots and the
 /// Mozilla roots bundled in webpki-roots (so a company's own root CA in the system store
 /// works too), plus `extra`. Returns it and how many roots it trusts.
+fn verifying_connector(
+    extra: Vec<rustls::pki_types::CertificateDer<'static>>,
+) -> (hyper_rustls::HttpsConnector<HttpConnector>, usize) {
+    let (tls, count) = verifying_tls(extra);
+    let connector = hyper_rustls::HttpsConnectorBuilder::new()
+        .with_tls_config(tls)
+        .https_or_http()
+        .enable_http1()
+        .build();
+    (connector, count)
+}
+
+/// The TLS client settings that check real servers: bundled roots, the system's, and `extra`.
 #[expect(
     deprecated,
     reason = "ring, as in https_connector: aws-lc-rs would need CMake and a C toolchain"
 )]
-fn verifying_connector(
+fn verifying_tls(
     extra: Vec<rustls::pki_types::CertificateDer<'static>>,
-) -> (hyper_rustls::HttpsConnector<HttpConnector>, usize) {
+) -> (rustls::ClientConfig, usize) {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     // Unreadable or unparsable system certificates are skipped; the bundled roots remain.
@@ -1016,12 +1111,7 @@ fn verifying_connector(
         .expect("INFALLIBLE: ring supports the default protocol versions")
         .with_root_certificates(roots)
         .with_no_client_auth();
-    let connector = hyper_rustls::HttpsConnectorBuilder::new()
-        .with_tls_config(tls)
-        .https_or_http()
-        .enable_http1()
-        .build();
-    (connector, count)
+    (tls, count)
 }
 
 fn header_list(headers: &ResHeaders) -> Vec<(String, String)> {

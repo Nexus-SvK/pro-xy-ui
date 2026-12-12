@@ -5,7 +5,10 @@
 //! nothing on the network can connect. One JSON command per connection, newline-terminated:
 //! - `{"cmd":"status"}` answers one JSON line: version, pid, port, listenAll, decryptHttps.
 //! - `{"cmd":"events"}` answers a `{"type":"hello",…}` line, then every traffic event as a JSON
-//!   line (bodies in base64) until the client disconnects.
+//!   line (bodies in base64) until the client disconnects. With `"history":true`, the last
+//!   requests' events come first (ADR-024).
+//! - `{"cmd":"send",…}` sends a request through the proxy's plugins (ADR-024).
+//! - `{"cmd":"httpsCheck","host":…}` reports on HTTPS decryption for a host (ADR-024).
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -48,30 +51,143 @@ pub fn socket_path(home: &Path) -> PathBuf {
     }
 }
 
-/// Fans traffic events out to the connected readers.
+/// Requests the history keeps (the last ones), and bytes of bodies it keeps in all.
+const HISTORY_REQUESTS: usize = 500;
+const HISTORY_BYTES: usize = 32 << 20;
+/// Bytes of each body the history keeps, plus one so a reader with this limit sees it was cut.
+pub const HISTORY_BODY: usize = 1 << 20;
+
+/// The last requests' events, so a reader that connects late (`pro-xy-native mcp`) sees what
+/// happened before it did. Bodies are kept up to [`HISTORY_BODY`] bytes.
+#[derive(Default)]
+struct History {
+    events: std::collections::VecDeque<Event>,
+    requests: usize,
+    bytes: usize,
+    /// Response bytes kept so far for each request still receiving its body.
+    kept: std::collections::HashMap<crate::events::Id, usize>,
+}
+
+fn event_bytes(e: &Event) -> usize {
+    match e {
+        Event::Request { body, .. } | Event::RequestBody { body, .. } => body.len(),
+        Event::Chunk { data, .. } => data.len(),
+        _ => 0,
+    }
+}
+
+fn cut(body: &Bytes) -> Bytes {
+    body.slice(..body.len().min(HISTORY_BODY + 1))
+}
+
+impl History {
+    fn record(&mut self, event: &Event) {
+        let event = match event {
+            Event::Request {
+                id,
+                method,
+                url,
+                orig_url,
+                headers,
+                body,
+            } => {
+                self.requests += 1;
+                self.kept.insert(*id, 0);
+                Event::Request {
+                    id: *id,
+                    method: method.clone(),
+                    url: url.clone(),
+                    orig_url: orig_url.clone(),
+                    headers: headers.clone(),
+                    body: cut(body),
+                }
+            }
+            Event::RequestBody { id, body, bytes } => Event::RequestBody {
+                id: *id,
+                body: cut(body),
+                bytes: *bytes,
+            },
+            Event::Chunk { id, data } => {
+                let Some(kept) = self.kept.get_mut(id) else {
+                    return; // its request left the history
+                };
+                let room = (HISTORY_BODY + 1).saturating_sub(*kept);
+                if room == 0 {
+                    return;
+                }
+                let data = data.slice(..data.len().min(room));
+                *kept += data.len();
+                Event::Chunk { id: *id, data }
+            }
+            Event::End { id, .. } => {
+                self.kept.remove(id);
+                event.clone()
+            }
+            Event::Response { .. } => event.clone(),
+        };
+        self.bytes += event_bytes(&event);
+        self.events.push_back(event);
+        // Over a limit, drop the oldest events; then the rest of a dropped request's events
+        // up front (its response, chunks, end), which no reader could place.
+        while self.requests > HISTORY_REQUESTS
+            || self.bytes > HISTORY_BYTES
+            || self
+                .events
+                .front()
+                .is_some_and(|e| !matches!(e, Event::Request { .. }))
+        {
+            let Some(gone) = self.events.pop_front() else {
+                break;
+            };
+            self.bytes -= event_bytes(&gone);
+            if let Event::Request { id, .. } = gone {
+                self.requests -= 1;
+                self.kept.remove(&id);
+            }
+        }
+    }
+}
+
+/// Fans traffic events out to the connected readers, and keeps the last ones.
 #[derive(Clone)]
 pub struct Hub {
     tx: broadcast::Sender<Event>,
+    history: std::sync::Arc<std::sync::Mutex<History>>,
 }
 
 impl Default for Hub {
     fn default() -> Self {
         Self {
             tx: broadcast::channel(BACKLOG).0,
+            history: Default::default(),
         }
     }
 }
 
 impl Hub {
-    /// Passes an event to every reader (nothing to do when none is connected).
+    /// Keeps the event and passes it to every reader.
     pub fn publish(&self, event: &Event) {
+        // Under the lock, so a reader joining now gets each event once: in the history or live.
+        let mut history = self.history.lock().unwrap_or_else(|e| e.into_inner());
+        history.record(event);
         if self.tx.receiver_count() > 0 {
             let _ = self.tx.send(event.clone());
         }
     }
+
+    /// The history so far and the live events after it, without a gap or a repeat.
+    fn subscribe(&self, with_history: bool) -> (Vec<Event>, broadcast::Receiver<Event>) {
+        let history = self.history.lock().unwrap_or_else(|e| e.into_inner());
+        let past = if with_history {
+            history.events.iter().cloned().collect()
+        } else {
+            Vec::new()
+        };
+        (past, self.tx.subscribe())
+    }
 }
 
-fn b64(data: &[u8]) -> String {
+pub fn b64(data: &[u8]) -> String {
     const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for chunk in data.chunks(3) {
@@ -90,7 +206,7 @@ fn b64(data: &[u8]) -> String {
     out
 }
 
-fn unb64(text: &str) -> Option<Vec<u8>> {
+pub fn unb64(text: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(text.len() * 3 / 4);
     let (mut acc, mut bits) = (0u32, 0u32);
     for c in text.bytes() {
@@ -113,11 +229,11 @@ fn unb64(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn headers_json(headers: &[(String, String)]) -> Value {
+pub fn headers_json(headers: &[(String, String)]) -> Value {
     Value::Array(headers.iter().map(|(k, v)| json!([k, v])).collect())
 }
 
-fn headers_of(v: &Value) -> Option<Vec<(String, String)>> {
+pub fn headers_of(v: &Value) -> Option<Vec<(String, String)>> {
     v.as_array()?
         .iter()
         .map(|pair| {
@@ -195,6 +311,46 @@ pub fn event_from_json(line: &str) -> Option<Event> {
     })
 }
 
+/// `{"cmd":"send","method","url","headers":[[k,v]],"body":base64,"limit"}`: the request goes
+/// through this proxy's plugins as the composer's do, and shows up in its traffic.
+async fn send(proxy: &Proxy, request: &Value) -> Value {
+    let text = |k: &str| request.get(k).and_then(Value::as_str).unwrap_or("");
+    let headers = request
+        .get("headers")
+        .and_then(headers_of)
+        .unwrap_or_default();
+    let Some(body) = unb64(text("body")) else {
+        return json!({"error": "body is not base64"});
+    };
+    let limit = request
+        .get("limit")
+        .and_then(Value::as_u64)
+        .map_or(HISTORY_BODY, |l| l as usize);
+    match proxy
+        .send(
+            if text("method").is_empty() {
+                "GET"
+            } else {
+                text("method")
+            },
+            text("url"),
+            &headers,
+            Bytes::from(body),
+            limit,
+        )
+        .await
+    {
+        Ok(sent) => json!({
+            "status": sent.status,
+            "headers": headers_json(&sent.headers),
+            "body": b64(&sent.body),
+            "truncated": sent.truncated,
+            "millis": sent.millis,
+        }),
+        Err(e) => json!({"error": e}),
+    }
+}
+
 fn status_json(proxy: &Proxy, started: Instant) -> Value {
     let config = proxy.config();
     json!({
@@ -253,25 +409,45 @@ pub async fn serve(proxy: Proxy, hub: Hub) -> std::io::Result<()> {
             let Ok(Some(line)) = lines.next_line().await else {
                 return;
             };
-            let cmd = serde_json::from_str::<Value>(&line)
-                .ok()
-                .and_then(|v| v.get("cmd")?.as_str().map(str::to_owned))
-                .unwrap_or_default();
+            let request = serde_json::from_str::<Value>(&line).unwrap_or(Value::Null);
+            let cmd = request
+                .get("cmd")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
             match cmd.as_str() {
+                "send" => {
+                    let answer = send(&proxy, &request).await;
+                    let _ = write.write_all(format!("{answer}\n").as_bytes()).await;
+                }
+                "httpsCheck" => {
+                    let host = request.get("host").and_then(Value::as_str).unwrap_or("");
+                    let port = request
+                        .get("port")
+                        .and_then(Value::as_u64)
+                        .and_then(|p| u16::try_from(p).ok())
+                        .unwrap_or(443);
+                    let answer = proxy.https_check(host, port).await;
+                    let _ = write.write_all(format!("{answer}\n").as_bytes()).await;
+                }
                 "status" => {
                     let _ = write
                         .write_all(format!("{}\n", status_json(&proxy, started)).as_bytes())
                         .await;
                 }
                 "events" => {
-                    let mut rx = hub.tx.subscribe();
+                    let with_history =
+                        request.get("history").and_then(Value::as_bool) == Some(true);
+                    let (past, mut rx) = hub.subscribe(with_history);
                     let mut hello = status_json(&proxy, started);
                     hello["type"] = "hello".into();
-                    if write
-                        .write_all(format!("{hello}\n").as_bytes())
-                        .await
-                        .is_err()
-                    {
+                    hello["history"] = past.len().into();
+                    let mut text = format!("{hello}\n");
+                    for event in &past {
+                        text.push_str(&event_to_json(event));
+                        text.push('\n');
+                    }
+                    if write.write_all(text.as_bytes()).await.is_err() {
                         return;
                     }
                     loop {
@@ -364,6 +540,49 @@ mod tests {
             assert_eq!(path, socket_path(&long), "the same for the proxy and tail");
             assert_ne!(path, socket_path(&Path::new("/tmp").join("y".repeat(120))));
         }
+    }
+
+    #[test]
+    fn the_history_keeps_the_last_requests_and_cuts_big_bodies() {
+        let mut h = History::default();
+        let request = |id| Event::Request {
+            id,
+            method: "GET".into(),
+            url: format!("http://a.test/{id}"),
+            orig_url: None,
+            headers: vec![],
+            body: Bytes::new(),
+        };
+        for id in 0..(HISTORY_REQUESTS as u64 + 20) {
+            h.record(&request(id));
+            h.record(&Event::End {
+                id,
+                bytes: 0,
+                aborted: false,
+            });
+        }
+        assert_eq!(h.requests, HISTORY_REQUESTS);
+        assert!(matches!(
+            h.events.front(),
+            Some(Event::Request { id: 20, .. })
+        ));
+        // A big body is kept up to the limit and one byte more (so a reader sees the cut).
+        h.record(&request(9999));
+        for _ in 0..3 {
+            h.record(&Event::Chunk {
+                id: 9999,
+                data: Bytes::from(vec![b'x'; HISTORY_BODY / 2 + 10]),
+            });
+        }
+        let kept: usize = h
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Chunk { id: 9999, data } => Some(data.len()),
+                _ => None,
+            })
+            .sum();
+        assert_eq!(kept, HISTORY_BODY + 1);
     }
 
     #[test]

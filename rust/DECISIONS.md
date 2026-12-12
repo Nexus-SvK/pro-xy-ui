@@ -284,3 +284,33 @@ Consequences: The backend has to trust the headers (Spring Boot:
 `server.forward-headers-strategy=framework`). X-Forwarded-For is not sent. Tested in
 `proxy/tests/send.rs`, a click test, the rules tests, and by hand: the headless binary in front
 of a server answering 302, with replaceBackHeaders rewriting its Location back.
+
+## ADR-024: An MCP server for AI assistants
+Status: accepted (2026-12-12)
+Context: Debugging with an AI assistant meant screenshots of the window: the assistant couldn't
+see the traffic, catch a request while the user reproduced a problem, check why a browser
+refused the proxy's certificate, or change a rule itself.
+Decision:
+- **`pro-xy-native mcp`**: an MCP server on stdin/stdout (JSON-RPC 2.0 by hand, no new
+  dependency). It reaches the running proxy through the control socket (ADR-022), so it works
+  with the window, `--headless` and the service, and over SSH (`ssh host pro-xy-native mcp`
+  as the MCP command). It follows the traffic into the window's own store (filters, search,
+  decoding), and reconnects when the proxy restarts.
+- **History in the proxy.** The hub keeps the last 500 requests' events (each body up to 1 MB,
+  32 MB in all) and `{"cmd":"events","history":true}` replays them before the live ones, under
+  one lock so nothing is missed or repeated. The window's proxy keeps it too.
+- **Two more socket commands:** `send` (a request through the proxy's plugins, as the
+  composer's) and `httpsCheck` (the CA's fingerprint, the certificate browsers get for a host,
+  and a TLS handshake with the real server, checked as decrypted requests are).
+- **Tools:** status, list_requests, get_request, wait_for_request, logs, https_check (read
+  only); rules_list/add/remove/switch (the `rules` command's code and checks), set_option
+  (forwardedHeaders, replaceBackHeaders, decryptHttps, listenAll, logLevel), send_request,
+  replay, save_case (HAR).
+- **Secrets masked by default.** What a tool returns goes into a model's context, so credential
+  headers, cookie values, OAuth codes and tokens in URLs, forms and JSON, and JWTs are shown as
+  `‹hidden: N chars …last4›`; `reveal: true` shows them for one call. save_case masks the HAR
+  file unless told not to.
+Consequences: up to 32 MB more memory in a busy proxy (the history). Unix only, like the
+socket. Tested in `proxy/tests/control_socket.rs` (history, send, httpsCheck),
+`app/src/mcp/tests.rs` (every tool against a real proxy, masking), and by hand over stdio with
+a JSON-RPC client.

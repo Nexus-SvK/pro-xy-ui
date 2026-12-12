@@ -2840,6 +2840,7 @@ dependencies = [
  "hyper-util",
  "rcgen",
  "regress",
+ "ring",
  "rustls",
  "rustls-native-certs",
  "rustls-pki-types",
@@ -2850,6 +2851,7 @@ dependencies = [
  "tokio-rustls",
  "url",
  "webpki-roots",
+ "x509-parser",
 ]
 
 [[package]]
