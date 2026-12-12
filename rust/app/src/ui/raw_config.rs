@@ -45,9 +45,12 @@ fn parse(text: &str) -> Result<Value, String> {
     }
 }
 
-/// Line diff with unchanged stretches far from a change folded away.
-fn diff_lines(before: &str, after: &str) -> Vec<(char, String)> {
-    let diff = similar::TextDiff::from_lines(before, after);
+/// Line diff with unchanged stretches far from a change folded away. Gives up on finding
+/// the smallest diff after a second (large bodies), which still gives a correct diff.
+pub(super) fn diff_lines(before: &str, after: &str) -> Vec<(char, String)> {
+    let diff = similar::TextDiff::configure()
+        .timeout(std::time::Duration::from_secs(1))
+        .diff_lines(before, after);
     let all: Vec<(char, String)> = diff
         .iter_all_changes()
         .map(|c| {

@@ -25,6 +25,7 @@ plugins).
 | 10 | Reload the config file when it changes (ADR-019) | done |
 | 11 | Pause capture; status and method filters | done |
 | 12 | Setup dialog: proxy address and how to use it | done |
+| 13 | Compare two responses | done |
 
 Status (2026-12-11): all waves done. Window checked by screenshots on Fedora and on a clean Ubuntu 22.04 (Mesa). Memory: ~95 MB idle, ~102 MB with 1,000 requests kept, against ~245/~357 MB before (README.md). The Rust proxy matches all 58 cases (`node equivalence/run.mjs check target/debug/pro-xy-native`), 7 of them against a fixed Node bug instead of Node's recording (2026-12-12). Kept and fixed bugs: [KNOWN-BUGS.md](KNOWN-BUGS.md).
 

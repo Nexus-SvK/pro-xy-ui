@@ -74,6 +74,10 @@ pub enum Action {
     SaveAutoResponse(u64),
     Compose(u64),
     Replay(u64),
+    /// Keep this request to compare another with.
+    MarkCompare(u64),
+    /// Compare the marked request with this one.
+    CompareWith(u64),
 }
 
 pub fn format_bytes(n: u64) -> String {
@@ -245,6 +249,7 @@ pub fn row_menu(
     ex: &Exchange,
     desktop_ok: bool,
     local: bool,
+    marked: Option<u64>,
     actions: &mut Vec<Action>,
 ) {
     let done = ex.res.state == BodyState::Done;
@@ -337,6 +342,36 @@ pub fn row_menu(
         &|| Action::Replay(ex.seq),
         replay_why.as_deref(),
     );
+    ui.separator();
+    let unfinished = (!done).then_some("The response hasn't finished yet.");
+    match marked {
+        Some(seq) if seq == ex.seq => {
+            ui.weak("Marked for comparison");
+        }
+        Some(_) => {
+            item(
+                ui,
+                "Compare with marked request",
+                done,
+                &|| Action::CompareWith(ex.seq),
+                unfinished,
+            );
+        }
+        None => {}
+    }
+    if marked != Some(ex.seq) {
+        item(
+            ui,
+            if marked.is_some() {
+                "Mark this one instead"
+            } else {
+                "Mark for comparison"
+            },
+            done,
+            &|| Action::MarkCompare(ex.seq),
+            unfinished,
+        );
+    }
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
@@ -380,6 +415,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let running = app.can_send();
     let local = app.is_local();
     let selected = app.selected;
+    let marked = app.compare.marked_seq();
     let text_color = ui.visuals().text_color();
     let error_color = egui::Color32::from_rgb(214, 69, 69);
 
@@ -434,7 +470,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 if response.clicked() || response.secondary_clicked() {
                     actions.push(Action::Select(ex.seq));
                 }
-                response.context_menu(|ui| row_menu(ui, ex, running, local, &mut actions));
+                response.context_menu(|ui| row_menu(ui, ex, running, local, marked, &mut actions));
             });
         });
     let empty = if rows.is_empty() && app.store.paused() {

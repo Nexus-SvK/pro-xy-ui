@@ -1,6 +1,7 @@
 //! The window: connection bar on top, the request list on the left, views on the right
 //! (Inspector, Composer, URL replace, Auto responder, Delay, Config, Logs), like the Tauri app.
 
+mod compare;
 mod composer;
 mod config_lists;
 mod inspector;
@@ -45,6 +46,7 @@ pub struct App {
     remote: Option<RemoteView>,
     remote_form: Option<RemoteForm>,
     setup: setup::SetupState,
+    compare: compare::CompareState,
 }
 
 pub struct RemoteView {
@@ -106,6 +108,7 @@ impl App {
             remote: None,
             remote_form: None,
             // Development hook (see `screenshot`): PRO_XY_SCREENSHOT_OPEN=setup.
+            compare: compare::CompareState::default(),
             setup: setup::SetupState {
                 open: std::env::var("PRO_XY_SCREENSHOT_OPEN").as_deref() == Ok("setup"),
             },
@@ -579,7 +582,8 @@ impl App {
 
     /// Development hook: PRO_XY_SCREENSHOT=file.png saves one frame after PRO_XY_SCREENSHOT_MS
     /// (default 2500) and quits; PRO_XY_SCREENSHOT_SELECT=last selects the newest row first;
-    /// PRO_XY_SCREENSHOT_OPEN=setup opens the Setup dialog at start.
+    /// PRO_XY_SCREENSHOT_OPEN=setup opens the Setup dialog at start; =compare compares the
+    /// first and last requests just before the screenshot.
     fn screenshot(&mut self, ctx: &egui::Context) {
         let Some((path, started, taken)) = &mut self.screenshot else {
             return;
@@ -594,6 +598,16 @@ impl App {
             && std::env::var("PRO_XY_SCREENSHOT_SELECT").as_deref() == Ok("last")
         {
             self.selected = self.store.rows().back().map(|r| r.seq);
+        }
+        if !*taken
+            && self.compare.marked_seq().is_none()
+            && elapsed > Duration::from_millis(wait.saturating_sub(400))
+            && std::env::var("PRO_XY_SCREENSHOT_OPEN").as_deref() == Ok("compare")
+            && let (Some(a), Some(b)) = (self.store.rows().front(), self.store.rows().back())
+        {
+            let (a, b) = (a.clone(), b.clone());
+            self.compare.mark(a);
+            self.compare.open_with(b);
         }
         if !*taken && elapsed > Duration::from_millis(wait) {
             *taken = true;
@@ -643,6 +657,17 @@ pub fn apply_actions(app: &mut App, ctx: &egui::Context, actions: Vec<list::Acti
                         Ok(req) => composer::replay(app, req),
                         Err(e) => app.flash(format!("Replay failed: {e}")),
                     }
+                }
+            }
+            list::Action::MarkCompare(seq) => {
+                if let Some(ex) = ex_of(app, seq) {
+                    app.flash("Marked: right-click another request and choose Compare");
+                    app.compare.mark(ex);
+                }
+            }
+            list::Action::CompareWith(seq) => {
+                if let Some(ex) = ex_of(app, seq) {
+                    app.compare.open_with(ex);
                 }
             }
             list::Action::SaveAutoResponse(seq) => {
@@ -813,6 +838,7 @@ impl eframe::App for App {
         config_lists::dialogs(self, &ctx);
         raw_config::dialogs(self, &ctx);
         setup::dialog(self, &ctx);
+        compare::dialog(self, &ctx);
         self.window_title(&ctx);
         self.screenshot(&ctx);
         // Keep pulling events while the proxy runs and decodes finish.

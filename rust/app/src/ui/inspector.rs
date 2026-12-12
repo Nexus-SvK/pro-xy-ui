@@ -388,7 +388,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let mut actions = Vec::new();
     let running = app.can_send();
     let local = app.is_local();
-    area.context_menu(|ui| row_menu(ui, &ex, running, local, &mut actions));
+    let marked = app.compare.marked_seq();
+    area.context_menu(|ui| row_menu(ui, &ex, running, local, marked, &mut actions));
     super::apply_actions(app, ui.ctx(), actions);
 }
 

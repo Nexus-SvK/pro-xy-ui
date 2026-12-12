@@ -63,6 +63,11 @@ use the proxy keeps working. The list shows each tunnel's host and sizes but not
 and the plugins don't apply to it: URL replace and the auto responder work on `http://` only
 (ADR-016).
 
+**Compare two responses:** right-click a request and choose "Mark for comparison", then
+right-click another and choose "Compare with marked request". A window shows the line diff of the
+two responses (status, headers, and the body as the inspector shows it, so JSON key order doesn't
+count), with unchanged stretches folded; a checkbox adds the requests to the comparison.
+
 **Setup:** "Setup…" in the top bar (or the link in the empty list) shows the address to use
 (`http://localhost:<port>`, plus this machine's network address when other machines may
 connect), with Copy buttons and short steps for Firefox, Chrome on GNOME, and the command line.
@@ -101,4 +106,4 @@ can't be watched remotely.
 
 **Development hook:** `PRO_XY_SCREENSHOT=shot.png` saves one frame after `PRO_XY_SCREENSHOT_MS`
 (default 2500) and quits; `PRO_XY_SCREENSHOT_SELECT=last` selects the newest request first; `PRO_XY_SCREENSHOT_OPEN=setup`
-opens the Setup dialog.
+opens the Setup dialog, and `=compare` compares the first and last requests.
