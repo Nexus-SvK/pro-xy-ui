@@ -63,6 +63,11 @@ use the proxy keeps working. The list shows each tunnel's host and sizes but not
 and the plugins don't apply to it: URL replace and the auto responder work on `http://` only
 (ADR-016).
 
+**Config file edits apply right away:** while the proxy runs, it reads `~/.pro-xyrc.json` every
+second and applies a change made in an editor, as the window's own edits apply (a new port moves
+the proxy). If the file has an error or is deleted, the proxy keeps its current config and the
+window says why until the file is fixed (ADR-019). Node pro-xy read the file only at start.
+
 **Rule checks:** rules are checked as you edit them, against what the proxy would do with them
 (`proxy/src/plugins/check.rs`). The rule form shows problems as you type; the URL replace, Auto
 responder and Delay lists mark rules that won't work as meant with ⚠ (hover for why), including

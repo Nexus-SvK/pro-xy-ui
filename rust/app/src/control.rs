@@ -37,6 +37,7 @@ pub struct Control {
     proxy: Option<Proxy>,
     task: Option<JoinHandle<std::io::Result<()>>>,
     pub status: Status,
+    reloads_seen: u64,
 }
 
 impl Control {
@@ -55,6 +56,7 @@ impl Control {
             proxy: None,
             task: None,
             status: Status::Stopped,
+            reloads_seen: 0,
         })
     }
 
@@ -66,6 +68,29 @@ impl Control {
 
     pub fn runtime(&self) -> &Runtime {
         &self.runtime
+    }
+
+    /// Follows a config reloaded from the file (ADR-019): the status shows its port and
+    /// `listenAll`. Returns true when the proxy reloaded the file since the last call.
+    pub fn sync_reloads(&mut self) -> bool {
+        let Some(proxy) = self.proxy() else {
+            return false;
+        };
+        let (reloads, config) = (proxy.reloads(), proxy.config());
+        if reloads == self.reloads_seen {
+            return false;
+        }
+        self.reloads_seen = reloads;
+        self.status = Status::Running {
+            port: config.port(),
+            open: config.listen_all(),
+        };
+        true
+    }
+
+    /// Why the config file's contents are not in use, while the proxy runs.
+    pub fn file_problem(&self) -> Option<String> {
+        self.proxy().and_then(Proxy::file_problem)
     }
 
     /// The config in use, or the file's when the proxy isn't running.
@@ -91,6 +116,7 @@ impl Control {
         let runner = proxy.clone();
         self.task = Some(self.runtime.spawn(async move { runner.run().await }));
         self.proxy = Some(proxy);
+        self.reloads_seen = 0;
         self.status = Status::Running { port, open };
         Ok(())
     }

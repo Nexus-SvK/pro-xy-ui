@@ -446,6 +446,17 @@ impl App {
                 }
             });
         });
+        // Stays up while the file has an error: edits there are not in use (ADR-019).
+        if let Some(problem) = self.control.file_problem() {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(format!("⚠ {problem}"))
+                        .color(egui::Color32::from_rgb(214, 158, 46)),
+                )
+                .truncate(),
+            )
+            .on_hover_text(problem);
+        }
     }
 
     fn tabs(&mut self, ui: &mut egui::Ui) {
@@ -735,6 +746,9 @@ impl eframe::App for App {
             }
         });
         self.poll_remote();
+        if self.control.sync_reloads() {
+            self.flash("Config reloaded from ~/.pro-xyrc.json");
+        }
         self.store.poll();
         composer::poll(self);
         if let Some(ex) = self.selected.and_then(|seq| self.store.get(seq))

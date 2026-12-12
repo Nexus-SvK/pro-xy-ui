@@ -57,7 +57,20 @@ struct Shared {
     client: Client<hyper_rustls::HttpsConnector<HttpConnector>, Full<Bytes>>,
     next_id: AtomicU64,
     listen: watch::Sender<Listen>,
+    file: std::sync::Mutex<FileWatch>,
+    reloads: AtomicU64,
 }
+
+/// The config file as last seen, and what is wrong with it, if anything (ADR-019).
+#[derive(Default)]
+struct FileWatch {
+    /// The file's text when last read or written; None when there was no file.
+    text: Option<String>,
+    problem: Option<String>,
+}
+
+/// How often the config file is read for changes.
+const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Where the proxy listens: a port, on this machine only or on every interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,6 +123,11 @@ impl Proxy {
                 client: Client::builder(TokioExecutor::new()).build(https_connector()),
                 next_id: AtomicU64::new(1),
                 listen,
+                file: std::sync::Mutex::new(FileWatch {
+                    text: std::fs::read_to_string(config::config_path(home)).ok(),
+                    problem: None,
+                }),
+                reloads: AtomicU64::new(0),
             }),
         }
     }
@@ -136,7 +154,12 @@ impl Proxy {
         let path = config::config_path(&self.shared.home);
         let config = Config::from_value(value).map_err(|_| ConfigError::NotObject(path))?;
         config::save(&self.shared.home, &config)?;
-        self.shared.log.set_level(Level::parse(config.log_level()));
+        {
+            // Our own write: the file watch must not report it as a change from outside.
+            let mut file = self.shared.file.lock().unwrap_or_else(|e| e.into_inner());
+            file.text = Some(config::to_text(config.value()));
+            file.problem = None;
+        }
         self.shared.log.log(
             Level::Debug,
             CATEGORY,
@@ -145,6 +168,13 @@ impl Proxy {
                 config::config_path(&self.shared.home).display()
             ),
         );
+        self.apply(config);
+        Ok(())
+    }
+
+    /// Makes `config` the one in use: for new requests, the log level, and the listener.
+    fn apply(&self, config: Config) {
+        self.shared.log.set_level(Level::parse(config.log_level()));
         let listen = Listen::of(&config);
         *self
             .shared
@@ -156,7 +186,100 @@ impl Proxy {
             *l = listen;
             changed
         });
-        Ok(())
+    }
+
+    /// How many times the config was reloaded from the file after an outside change.
+    pub fn reloads(&self) -> u64 {
+        self.shared.reloads.load(Ordering::Relaxed)
+    }
+
+    /// Why the config file's current contents are not in use, if they aren't.
+    pub fn file_problem(&self) -> Option<String> {
+        self.shared
+            .file
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .problem
+            .clone()
+    }
+
+    fn set_file_problem(&self, problem: Option<String>) {
+        let mut file = self.shared.file.lock().unwrap_or_else(|e| e.into_inner());
+        if file.problem != problem {
+            if let Some(p) = &problem {
+                self.shared.log.log(Level::Warn, CATEGORY, p);
+            }
+            file.problem = problem;
+            if let Some(sink) = &self.shared.sink {
+                sink.wake();
+            }
+        }
+    }
+
+    /// Reads the config file and, when it changed from outside, applies it if it is valid
+    /// (a port change moves the listener, as setConfig does). An invalid or missing file
+    /// keeps the config in use and says why (`file_problem`). Node pro-xy read the file only
+    /// at start.
+    pub fn check_config_file(&self) {
+        let path = config::config_path(&self.shared.home);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => Some(t),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => {
+                self.set_file_problem(Some(format!(
+                    "Config file can't be read, the proxy keeps its current config: {}: {e}",
+                    path.display()
+                )));
+                return;
+            }
+        };
+        {
+            let mut file = self.shared.file.lock().unwrap_or_else(|e| e.into_inner());
+            if file.text == text {
+                return;
+            }
+            file.text = text.clone();
+        }
+        let Some(text) = text else {
+            self.set_file_problem(Some(format!(
+                "Config file was deleted, the proxy keeps its current config (saving a change writes it again): {}",
+                path.display()
+            )));
+            return;
+        };
+        let parsed = serde_json::from_str::<Value>(&text)
+            .map_err(|e| ConfigError::Json(path.clone(), e))
+            .and_then(|v| Config::from_value(v).map_err(|_| ConfigError::NotObject(path.clone())));
+        match parsed {
+            Err(e) => self.set_file_problem(Some(format!(
+                "Config file not applied, the proxy keeps its current config until it is fixed: {e}"
+            ))),
+            Ok(config) => {
+                self.set_file_problem(None);
+                if config == *self.config() {
+                    return;
+                }
+                self.apply(config);
+                self.shared.reloads.fetch_add(1, Ordering::Relaxed);
+                self.shared.log.log(
+                    Level::Info,
+                    CATEGORY,
+                    &format!("Config reloaded from {}", path.display()),
+                );
+                if let Some(sink) = &self.shared.sink {
+                    sink.wake();
+                }
+            }
+        }
+    }
+
+    async fn watch_config_file(&self) {
+        let mut tick = tokio::time::interval(WATCH_EVERY);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tick.tick().await;
+            self.check_config_file();
+        }
     }
 
     /// Logs the start-up lines pro-xy wrote.
@@ -185,9 +308,17 @@ impl Proxy {
         }
     }
 
-    /// Serves until the process ends, moving when the config's port or `listenAll` changes.
-    /// Fails when the port can't be opened (in use, say).
+    /// Serves until the process ends, moving when the config's port or `listenAll` changes,
+    /// and applies the config file when it changes (ADR-019). Fails when the port can't be
+    /// opened (in use, say).
     pub async fn run(&self) -> io::Result<()> {
+        tokio::select! {
+            result = self.serve() => result,
+            () = self.watch_config_file() => Ok(()),
+        }
+    }
+
+    async fn serve(&self) -> io::Result<()> {
         let mut listen_rx = self.shared.listen.subscribe();
         loop {
             let listen = *listen_rx.borrow_and_update();

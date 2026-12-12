@@ -167,3 +167,20 @@ machine's proxy only), and in the Config tab below the editor, one row each, at 
 and a hover for the rest. The form checks patterns with the proxy's JsRegex.
 Consequences: Warnings never block saving: a rule may be meant for later (a response file not
 written yet). When a plugin's handling changes, `check.rs` must change with it.
+
+## ADR-019: Reload the config file when it changes
+Status: accepted (2026-12-12)
+Context: Edits to `~/.pro-xyrc.json` made in an editor took effect only after a restart, as
+in Node pro-xy; the window kept showing and saving the old config in the meantime.
+Decision: While running (window or `--headless`), the proxy reads the file every second and
+compares its text with the last it read or wrote. A changed, valid file is applied as
+setConfig applies one, without writing it back: new requests use it, the log level follows,
+and a new port or `listenAll` moves the listener. Its own writes and a rewrite of the same
+config in another layout are not reloads. An invalid, unreadable or deleted file keeps the
+config in use; the problem is logged once (WARN) and shown under the window's top bar until
+the file is fixed. The window says "Config reloaded" and updates the status bar's port.
+Polling rather than inotify: no new dependency, and a small file read once a second costs
+nothing; editors that write a new file and rename it are covered the same way.
+Consequences: A broken save from an editor shows as a warning for up to a second before the
+next good save is applied. Unsaved edits in the Config tab still get its "changed outside
+this editor" banner.

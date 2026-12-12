@@ -49,6 +49,11 @@ impl Sink {
         (Self { tx, wake }, rx)
     }
 
+    /// Wakes the window without an event (the config changed, say).
+    pub fn wake(&self) {
+        (self.wake)();
+    }
+
     pub fn send(&self, event: Event) {
         if self.tx.send(event).is_ok() {
             (self.wake)();
