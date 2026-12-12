@@ -63,6 +63,10 @@ use the proxy keeps working. The list shows each tunnel's host and sizes but not
 and the plugins don't apply to it: URL replace and the auto responder work on `http://` only
 (ADR-016).
 
+**Setup:** "Setup…" in the top bar (or the link in the empty list) shows the address to use
+(`http://localhost:<port>`, plus this machine's network address when other machines may
+connect), with Copy buttons and short steps for Firefox, Chrome on GNOME, and the command line.
+
 **Pause and filters:** "Pause" above the list stops adding new requests (the proxy keeps
 working, and requests already listed still finish) and counts the ones left out; "Resume"
 captures again. Next to the URL pattern, filter by status (2xx, 3xx, 4xx, 5xx, 4xx and 5xx, or
@@ -96,4 +100,5 @@ process); the Node proxy and this app can't both use the same port; pro-xy-nativ
 can't be watched remotely.
 
 **Development hook:** `PRO_XY_SCREENSHOT=shot.png` saves one frame after `PRO_XY_SCREENSHOT_MS`
-(default 2500) and quits; `PRO_XY_SCREENSHOT_SELECT=last` selects the newest request first.
+(default 2500) and quits; `PRO_XY_SCREENSHOT_SELECT=last` selects the newest request first; `PRO_XY_SCREENSHOT_OPEN=setup`
+opens the Setup dialog.

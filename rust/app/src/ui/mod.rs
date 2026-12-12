@@ -7,6 +7,7 @@ mod inspector;
 pub mod list;
 mod logs;
 mod raw_config;
+mod setup;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -43,6 +44,7 @@ pub struct App {
     /// Watching a pro-xy on another machine instead of this one's.
     remote: Option<RemoteView>,
     remote_form: Option<RemoteForm>,
+    setup: setup::SetupState,
 }
 
 pub struct RemoteView {
@@ -103,6 +105,10 @@ impl App {
             ctx_for_wake: cc.egui_ctx.clone(),
             remote: None,
             remote_form: None,
+            // Development hook (see `screenshot`): PRO_XY_SCREENSHOT_OPEN=setup.
+            setup: setup::SetupState {
+                open: std::env::var("PRO_XY_SCREENSHOT_OPEN").as_deref() == Ok("setup"),
+            },
         };
         if app.settings.start_on_open {
             app.start();
@@ -416,6 +422,13 @@ impl App {
                     }
                 });
                 if ui
+                    .button("Setup…")
+                    .on_hover_text("The proxy's address, and how to point a browser or app at it")
+                    .clicked()
+                {
+                    self.setup.open = true;
+                }
+                if ui
                     .button("Remote…")
                     .on_hover_text("Watch a pro-xy on another machine")
                     .clicked()
@@ -565,7 +578,8 @@ impl App {
     }
 
     /// Development hook: PRO_XY_SCREENSHOT=file.png saves one frame after PRO_XY_SCREENSHOT_MS
-    /// (default 2500) and quits; PRO_XY_SCREENSHOT_SELECT=last selects the newest row first.
+    /// (default 2500) and quits; PRO_XY_SCREENSHOT_SELECT=last selects the newest row first;
+    /// PRO_XY_SCREENSHOT_OPEN=setup opens the Setup dialog at start.
     fn screenshot(&mut self, ctx: &egui::Context) {
         let Some((path, started, taken)) = &mut self.screenshot else {
             return;
@@ -798,6 +812,7 @@ impl eframe::App for App {
         self.dialogs(&ctx);
         config_lists::dialogs(self, &ctx);
         raw_config::dialogs(self, &ctx);
+        setup::dialog(self, &ctx);
         self.window_title(&ctx);
         self.screenshot(&ctx);
         // Keep pulling events while the proxy runs and decodes finish.

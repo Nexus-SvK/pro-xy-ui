@@ -446,9 +446,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     } else {
         None
     };
+    let mut open_setup = false;
     if let Some(text) = empty {
         ui.add_space(30.0);
-        ui.vertical_centered(|ui| ui.weak(text));
+        ui.vertical_centered(|ui| {
+            ui.weak(text);
+            if rows.is_empty() && !app.store.paused() && app.is_local() {
+                open_setup = ui
+                    .link("How to point a browser or app at the proxy")
+                    .clicked();
+            }
+        });
+    }
+    if open_setup {
+        app.setup.open = true;
     }
     super::apply_actions(app, ui.ctx(), actions);
 }
