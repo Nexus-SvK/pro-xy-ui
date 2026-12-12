@@ -17,6 +17,8 @@ pub const RECOMMENDED_PLUGINS: [&str; 6] = [
 
 #[derive(Default)]
 pub struct RawState {
+    /// Rule problems of the text on screen, kept while it doesn't change.
+    problems: Option<(String, Vec<String>)>,
     text: String,
     base: String,
     confirming: Option<Confirm>,
@@ -95,6 +97,17 @@ fn diff_lines(before: &str, after: &str) -> Vec<(char, String)> {
     out
 }
 
+/// One line per rule problem: "pro-xy-delay rule 2: …".
+fn rule_problem_lines(v: &Value) -> Vec<String> {
+    pro_xy::plugins::check::problems(v)
+        .into_iter()
+        .map(|p| match p.rule {
+            Some(i) => format!("{} rule {}: {}.", p.plugin, i + 1, p.message),
+            None => format!("{}: {}.", p.plugin, p.message),
+        })
+        .collect()
+}
+
 fn plugins_of(v: &Value) -> Vec<String> {
     v.get("plugins")
         .and_then(Value::as_array)
@@ -152,7 +165,30 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         });
     }
     let save_key = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S));
-    let bar_height = 34.0;
+    // The plugins' rules, checked as you type (pro_xy::plugins::check).
+    if let Ok(v) = &parsed
+        && app
+            .raw
+            .problems
+            .as_ref()
+            .is_none_or(|(t, _)| *t != app.raw.text)
+    {
+        app.raw.problems = Some((app.raw.text.clone(), rule_problem_lines(v)));
+    }
+    let problems = match &parsed {
+        Ok(_) => app
+            .raw
+            .problems
+            .as_ref()
+            .map(|(_, p)| p.clone())
+            .unwrap_or_default(),
+        Err(_) => Vec::new(),
+    };
+    // One row per problem (cut to the width, whole on hover), at most 3, so the buttons
+    // below always keep their place.
+    let shown = problems.len().min(3);
+    let row = ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
+    let bar_height = 34.0 + row * (shown + usize::from(problems.len() > shown)) as f32;
     egui::ScrollArea::vertical()
         .id_salt("raw-config")
         .max_height(ui.available_height() - bar_height)
@@ -164,6 +200,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     .desired_rows(30),
             );
         });
+    for line in &problems[..shown] {
+        ui.add(egui::Label::new(egui::RichText::new(format!("⚠ {line}")).color(warn)).truncate())
+            .on_hover_text(line);
+    }
+    if problems.len() > shown {
+        let rest: Vec<&str> = problems[shown..].iter().map(String::as_str).collect();
+        ui.colored_label(
+            warn,
+            format!("…and {} more (hover to see them)", problems.len() - shown),
+        )
+        .on_hover_text(rest.join("\n"));
+    }
     ui.horizontal(|ui| {
         let can_save = dirty && parsed.is_ok();
         if ui
@@ -354,6 +402,21 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lists_rule_problems_by_plugin_and_rule() {
+        let v = serde_json::json!({
+            "pro-xy-delay": {"rules": [{"urlPattern": ".*", "delay": 5}, {"urlPattern": "(", "delay": 5}]},
+            "pro-xy-cookie-replace": "off"
+        });
+        assert_eq!(
+            rule_problem_lines(&v),
+            [
+                "pro-xy-cookie-replace: is not an object ({ … }), so the plugin does nothing.",
+                "pro-xy-delay rule 2: \"urlPattern\" is not a valid regular expression (Unbalanced parenthesis), so the rule is skipped."
+            ]
+        );
+    }
 
     #[test]
     fn diffs_fold_far_from_changes() {

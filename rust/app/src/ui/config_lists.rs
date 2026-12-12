@@ -210,10 +210,15 @@ pub static AUTO_RESPONDER: Spec = Spec {
     file_key: Some("target"),
 };
 
+type Warnings = Vec<Vec<(Option<&'static str>, String)>>;
+
 #[derive(Default)]
 pub struct ListsState {
     editing: Option<Editing>,
     undo: Option<(&'static str, String, Value, usize)>,
+    /// The rules' warnings, kept while the rules don't change (refreshed every 2 s, for
+    /// response files created or deleted elsewhere).
+    warnings: Option<(String, std::time::Instant, Warnings)>,
 }
 
 struct Editing {
@@ -256,8 +261,9 @@ fn from_form(
         }
         match f.kind {
             Kind::Regex => {
-                if let Err(e) = regress::Regex::new(raw) {
-                    errors[n] = Some(e.to_string());
+                // The proxy's own engine, so the form accepts exactly what the plugins run.
+                if let Err(e) = pro_xy::jsregex::JsRegex::new(raw) {
+                    errors[n] = Some(format!("Not a valid regular expression: {e}"));
                 }
                 item.insert(f.key.into(), raw.into());
             }
@@ -288,6 +294,50 @@ fn from_form(
     }
     item.entry("disabled").or_insert(false.into());
     (item, errors)
+}
+
+const WARN: egui::Color32 = egui::Color32::from_rgb(214, 158, 46);
+const ERROR: egui::Color32 = egui::Color32::from_rgb(214, 69, 69);
+
+/// What the proxy will make of a rule: the plugin's own problems (pro_xy::plugins::check),
+/// and for auto responses on this machine, a response file that doesn't exist yet.
+fn rule_warnings(
+    spec: &Spec,
+    item: &Map<String, Value>,
+    home: Option<&std::path::Path>,
+) -> Vec<(Option<&'static str>, String)> {
+    let mut out: Vec<(Option<&'static str>, String)> =
+        pro_xy::plugins::check::rule_problems(spec.plugin, &Value::Object(item.clone()))
+            .into_iter()
+            .map(|p| (p.field, format!("This rule {}.", p.message)))
+            .collect();
+    if let (Some(home), Some(key)) = (home, spec.file_key)
+        && let Some(target) = item
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty())
+        && !target_path_as_proxy(home, target).exists()
+    {
+        out.push((
+            Some(key),
+            format!(
+                "No file at {} yet, so the rule is skipped until it exists.",
+                target_path_as_proxy(home, target).display()
+            ),
+        ));
+    }
+    out
+}
+
+/// Where pro-xy-auto-responder reads `target` (file_location in the plugin): absolute, or
+/// joined to ~/.auto-respond as written.
+fn target_path_as_proxy(home: &std::path::Path, target: &str) -> std::path::PathBuf {
+    let p = std::path::Path::new(target);
+    if p.is_absolute() {
+        p.to_owned()
+    } else {
+        pro_xy::config::auto_respond_dir(home).join(p)
+    }
 }
 
 /// Applies `edit` to the section's items of the current config and saves it.
@@ -397,8 +447,42 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, spec: &'static Spec) {
         });
     });
     if !loaded {
-        ui.colored_label(egui::Color32::from_rgb(214, 158, 46), format!("{} is not in the config's \"plugins\", so these rules have no effect. Add it in the Config tab and restart the proxy.", spec.plugin));
+        ui.colored_label(WARN, format!("{} is not in the config's \"plugins\", so these rules have no effect. Add it in the Config tab and restart the proxy.", spec.plugin));
     }
+    for p in pro_xy::plugins::check::problems(config.value())
+        .into_iter()
+        .filter(|p| p.plugin == spec.plugin && p.rule.is_none())
+    {
+        ui.colored_label(
+            WARN,
+            format!("The \"{}\" section {}.", spec.plugin, p.message),
+        );
+    }
+    let local_home = app.is_local().then(|| app.home.clone());
+    let key = format!(
+        "{}{}{}",
+        spec.plugin,
+        local_home.is_some(),
+        serde_json::to_string(&items).unwrap_or_default()
+    );
+    let fresh =
+        app.lists.warnings.as_ref().is_some_and(|(k, at, _)| {
+            *k == key && at.elapsed() < std::time::Duration::from_secs(2)
+        });
+    if !fresh {
+        let computed = items
+            .iter()
+            .map(|i| rule_warnings(spec, i, local_home.as_deref()))
+            .collect();
+        app.lists.warnings = Some((key, std::time::Instant::now(), computed));
+    }
+    let warnings = app
+        .lists
+        .warnings
+        .as_ref()
+        .map(|(_, _, w)| w.clone())
+        .unwrap_or_default();
+    let flagged = warnings.iter().filter(|w| !w.is_empty()).count();
     if let Some((plugin, label, _, _)) = &app.lists.undo
         && *plugin == spec.plugin
     {
@@ -430,6 +514,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, spec: &'static Spec) {
     }
     if let Some(note) = spec.order_note {
         ui.weak(format!("{note} Right-click a rule to move it."));
+    }
+    if flagged > 0 {
+        ui.colored_label(
+            WARN,
+            format!(
+                "⚠ {flagged} {} may not work as meant: hover the mark for why.",
+                if flagged == 1 { "rule" } else { "rules" }
+            ),
+        );
     }
     ui.separator();
 
@@ -482,7 +575,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, spec: &'static Spec) {
                             }
                         };
                         // First in the row, so it stays in view when the columns are wide.
-                        let button = ui.button("…").on_hover_text("Edit, move or delete");
+                        let button = ui
+                            .horizontal(|ui| {
+                                let button = ui.button("…").on_hover_text("Edit, move or delete");
+                                if !warnings[index].is_empty() {
+                                    let why: Vec<&str> =
+                                        warnings[index].iter().map(|(_, m)| m.as_str()).collect();
+                                    ui.colored_label(WARN, "⚠").on_hover_text(why.join("\n"));
+                                }
+                                button
+                            })
+                            .inner;
                         egui::Popup::menu(&button).show(|ui| menu(ui, &mut action));
                         let mut on = !pro_xy::config::truthy(item.get("disabled"));
                         let label = (spec.label)(item);
@@ -624,11 +727,13 @@ fn target_path(home: &std::path::Path, target: &str) -> std::path::PathBuf {
 
 /// The add/edit form, as a modal.
 pub fn dialogs(app: &mut App, ctx: &egui::Context) {
+    let local_home = app.is_local().then(|| app.home.clone());
     let Some(editing) = app.lists.editing.as_mut() else {
         return;
     };
     let spec = editing.spec;
     let (item, errors) = from_form(spec, &editing.values, &editing.original);
+    let warnings = rule_warnings(spec, &item, local_home.as_deref());
     let mut close = false;
     let mut save = false;
     let modal = egui::Modal::new(egui::Id::unique("rule-form")).show(ctx, |ui| {
@@ -667,9 +772,18 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
             {
                 r.request_focus();
             }
-            match (&errors[n], editing.tried) {
-                (Some(e), true) => {
-                    ui.colored_label(egui::Color32::from_rgb(214, 69, 69), e);
+            // Errors show as you type; "Required" waits for Save, so a new form starts calm.
+            let typed = !editing.values[n].trim().is_empty();
+            let warning = warnings
+                .iter()
+                .find(|(field, _)| *field == Some(f.key))
+                .map(|(_, m)| m);
+            match (&errors[n], editing.tried || typed, warning) {
+                (Some(e), true, _) => {
+                    ui.colored_label(ERROR, e);
+                }
+                (None, _, Some(w)) => {
+                    ui.colored_label(WARN, format!("⚠ {w}"));
                 }
                 _ if !f.help.is_empty() => {
                     ui.weak(f.help);
@@ -677,6 +791,11 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
                 _ => {}
             }
             ui.add_space(4.0);
+        }
+        // Problems of the rule as a whole (not of one field), like a header rule that is
+        // set for neither the request nor the response.
+        for (_, w) in warnings.iter().filter(|(field, _)| field.is_none()) {
+            ui.colored_label(WARN, format!("⚠ {w}"));
         }
         ui.separator();
         ui.horizontal(|ui| {
@@ -728,6 +847,44 @@ mod tests {
         let bad = vec!["(".into(), "".into(), "abc".into(), "".into(), "[1]".into()];
         let (_, errors) = from_form(&AUTO_RESPONDER, &bad, &Map::new());
         assert_eq!(errors.iter().filter(|e| e.is_some()).count(), 4);
+    }
+
+    #[test]
+    fn warns_like_the_proxy_and_about_missing_response_files() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join(".auto-respond")).unwrap();
+        std::fs::write(home.path().join(".auto-respond/here.json"), "{}").unwrap();
+        let item = |v: Value| v.as_object().unwrap().clone();
+        let ok = item(serde_json::json!({"urlPattern": "/x", "target": "here.json"}));
+        assert_eq!(rule_warnings(&AUTO_RESPONDER, &ok, Some(home.path())), []);
+        let missing = item(serde_json::json!({"urlPattern": "/x", "target": "gone.json"}));
+        let w = rule_warnings(&AUTO_RESPONDER, &missing, Some(home.path()));
+        assert_eq!(w.len(), 1);
+        assert_eq!(w[0].0, Some("target"));
+        assert!(w[0].1.contains("gone.json"), "{w:?}");
+        // On a remote proxy the files are on its machine: not checked here.
+        assert_eq!(rule_warnings(&AUTO_RESPONDER, &missing, None), []);
+        let slow = item(serde_json::json!({"urlPattern": ".*", "delay": 0}));
+        assert_eq!(
+            rule_warnings(&DELAY, &slow, None)[0].1,
+            "This rule \"delay\" is not a number of milliseconds above 0, so it adds no delay."
+        );
+    }
+
+    #[test]
+    fn the_form_checks_patterns_with_the_proxys_engine() {
+        // regress accepts lookbehind and named groups; so does the proxy's JsRegex. A
+        // pattern the proxy rejects is an error in the form too.
+        let values = |p: &str| vec![p.to_owned(), "1000".to_owned()];
+        let (_, ok) = from_form(&DELAY, &values("(?<=/api)/v(?<n>\\d)"), &Map::new());
+        assert_eq!(ok, [None, None]);
+        let (_, bad) = from_form(&DELAY, &values("(["), &Map::new());
+        assert!(
+            bad[0]
+                .as_deref()
+                .unwrap()
+                .starts_with("Not a valid regular expression")
+        );
     }
 
     #[test]

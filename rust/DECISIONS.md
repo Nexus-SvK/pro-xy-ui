@@ -149,3 +149,21 @@ resent the formatted, sorted JSON.
 Consequences: JSON bodies that formatting changes are held twice: 107 → 110 MB with 1,000
 requests of ~3 KB JSON kept (Fedora 45, NVIDIA, PSS, three runs). Exports checked against the
 HAR schema with har-validator 5.
+
+## ADR-018: Check rules while editing them
+Status: accepted (2026-12-12)
+Context: A rule with a bad pattern, a missing field or a missing response file is skipped by
+the proxy, which says so only in the log, when a request arrives. The rule form showed
+problems only after Save, checked patterns with regress rather than the proxy's engine, and
+rules written in the Config tab (all header-replace and cookie-replace rules) were not checked.
+Decision: `pro_xy::plugins::check` lists what each plugin skips or ignores, mirroring its
+code: invalid or missing patterns, auto responses without a target, delays that add nothing,
+header rules without a header name or set for neither request nor response, a status the
+proxy can't send (200 or 502 is sent instead, held to the proxy by a test), sections that
+aren't objects or lists. The window shows them as you edit: in the rule form under the field
+(errors that block saving in red, as you type; "Required" only after Save; warnings in amber),
+as ⚠ on list rows with the reasons on hover (plus a missing response file, on this
+machine's proxy only), and in the Config tab below the editor, one row each, at most three
+and a hover for the rest. The form checks patterns with the proxy's JsRegex.
+Consequences: Warnings never block saving: a rule may be meant for later (a response file not
+written yet). When a plugin's handling changes, `check.rs` must change with it.

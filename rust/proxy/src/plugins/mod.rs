@@ -19,6 +19,7 @@ use crate::jsregex::JsRegex;
 use crate::log::{Level, Logger};
 
 pub mod auto_responder;
+pub mod check;
 pub mod cookie_replace;
 pub mod delay;
 pub mod header_replace;

@@ -392,3 +392,39 @@ async fn an_auto_response_without_a_target_is_skipped_and_logged_once() {
         .count();
     assert_eq!(warnings, 1, "{log}"); // both bad rules share the urlPattern
 }
+
+#[tokio::test]
+async fn the_rule_checker_describes_what_the_proxy_does() {
+    // pro_xy::plugins::check says what happens to odd rules; this holds it to the proxy.
+    use pro_xy::plugins::check::problems;
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join(".auto-respond");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.json"), "a").unwrap();
+    for (status, expected, message) in [
+        (serde_json::json!("teapot"), 200, Some("200 is sent")),
+        (serde_json::json!(42), 502, Some("502 is sent")),
+        (serde_json::json!(70000), 200, Some("200 is sent")),
+        (serde_json::json!("404"), 404, None),
+    ] {
+        let value = serde_json::json!({
+            "port": 1,
+            "plugins": ["pro-xy-auto-responder"],
+            "pro-xy-auto-responder": {"responses": [{"urlPattern": "/x", "target": "a.json", "status": status}]}
+        });
+        let found = problems(&value);
+        match message {
+            Some(m) => assert!(
+                found.len() == 1 && found[0].message.ends_with(m),
+                "{found:?}"
+            ),
+            None => assert_eq!(found, []),
+        }
+        let proxy = Proxy::new(home.path(), Config::from_value(value).unwrap(), false, None);
+        let sent = proxy
+            .send("GET", "http://a.test/x", &[], Bytes::new(), 1024)
+            .await
+            .unwrap();
+        assert_eq!(sent.status, expected, "status {status}");
+    }
+}

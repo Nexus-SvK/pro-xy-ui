@@ -63,6 +63,12 @@ use the proxy keeps working. The list shows each tunnel's host and sizes but not
 and the plugins don't apply to it: URL replace and the auto responder work on `http://` only
 (ADR-016).
 
+**Rule checks:** rules are checked as you edit them, against what the proxy would do with them
+(`proxy/src/plugins/check.rs`). The rule form shows problems as you type; the URL replace, Auto
+responder and Delay lists mark rules that won't work as meant with ⚠ (hover for why), including
+auto responses whose file doesn't exist yet; the Config tab lists problems in every plugin's
+rules, header-replace and cookie-replace included, below the editor (ADR-018).
+
 **Sharing requests:** "Copy as curl" in a row's menu (right-click, also in the inspector) copies the
 request as the client sent it, with its original URL before URL replace. "Export HAR" above the
 list saves the requests on view (after the URL pattern) to `pro-xy-<time>.har` in your Downloads
