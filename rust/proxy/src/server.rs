@@ -34,6 +34,7 @@ use crate::events::{Event, Id, Sink};
 use crate::headers::{JsHeaders, ResHeaders};
 use crate::log::{Level, Logger};
 use crate::plugins::{self, Context, Patterns, Step, WS_API};
+use crate::tls::CertAuthority;
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 pub type ResBody = BoxBody<Bytes, BoxError>;
@@ -59,6 +60,7 @@ struct Shared {
     listen: watch::Sender<Listen>,
     file: std::sync::Mutex<FileWatch>,
     reloads: AtomicU64,
+    ca: std::sync::Mutex<Option<Arc<CertAuthority>>>,
 }
 
 /// The config file as last seen, and what is wrong with it, if anything (ADR-019).
@@ -128,8 +130,20 @@ impl Proxy {
                     problem: None,
                 }),
                 reloads: AtomicU64::new(0),
+                ca: std::sync::Mutex::new(None),
             }),
         }
+    }
+
+    /// Returns the proxy's Root CA, loading or generating it under `home/.pro-xy-ca/` on first use.
+    pub fn ensure_ca(&self) -> Result<Arc<CertAuthority>, String> {
+        let mut guard = self.shared.ca.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ca) = &*guard {
+            return Ok(Arc::clone(ca));
+        }
+        let ca = Arc::new(CertAuthority::load_or_create(&self.shared.home)?);
+        *guard = Some(Arc::clone(&ca));
+        Ok(ca)
     }
 
     pub fn home(&self) -> &Path {
@@ -380,8 +394,41 @@ impl Proxy {
 
     async fn handle(&self, req: hyper::Request<Incoming>) -> hyper::Response<ResBody> {
         if req.method() == hyper::Method::CONNECT {
-            return self.tunnel(req).await;
+            return if self.config().decrypt_https() {
+                self.decrypt_tunnel(req).await
+            } else {
+                self.tunnel(req).await
+            };
         }
+        let url = req.uri().to_string();
+        self.handle_with_url(req, &url).await
+    }
+
+    async fn handle_https(
+        &self,
+        req: hyper::Request<Incoming>,
+        fallback_authority: &str,
+    ) -> hyper::Response<ResBody> {
+        let url = if req.uri().scheme().is_some() {
+            req.uri().to_string()
+        } else {
+            let host = req
+                .headers()
+                .get(hyper::header::HOST)
+                .and_then(|v| v.to_str().ok())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(fallback_authority);
+            let pq = req.uri().path_and_query().map_or("/", |p| p.as_str());
+            format!("https://{host}{pq}")
+        };
+        self.handle_with_url(req, &url).await
+    }
+
+    async fn handle_with_url(
+        &self,
+        req: hyper::Request<Incoming>,
+        url: &str,
+    ) -> hyper::Response<ResBody> {
         let (parts, body) = req.into_parts();
         let headers = JsHeaders::from_raw(parts.headers.iter().map(|(k, v)| {
             (
@@ -400,7 +447,7 @@ impl Proxy {
                 );
             }
         };
-        self.process(parts.method.as_str(), &parts.uri.to_string(), headers, body)
+        self.process(parts.method.as_str(), url, headers, body)
             .await
     }
 
@@ -471,6 +518,92 @@ impl Proxy {
                     bytes: down,
                     aborted,
                 });
+            }
+        });
+        let body = Full::new(Bytes::new())
+            .map_err(|never| match never {})
+            .boxed();
+        build_response(200, None, &none.headers, body)
+    }
+
+    /// HTTPS through the proxy with decryption: terminates TLS on the upgraded CONNECT stream
+    /// using a per-host certificate signed by the proxy's Root CA, then runs every inner
+    /// HTTP/1.1 request through `process` so plugins and inspection work on `https://` URLs.
+    async fn decrypt_tunnel(&self, mut req: hyper::Request<Incoming>) -> hyper::Response<ResBody> {
+        let none = plugins::Response::default();
+        let Some(authority) = req.uri().authority().cloned() else {
+            let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
+            self.emit(Event::Request {
+                id,
+                method: "CONNECT".to_owned(),
+                url: req.uri().to_string(),
+                orig_url: None,
+                headers: Vec::new(),
+                body: Bytes::new(),
+            });
+            let message = format!("Invalid CONNECT target \"{}\"", req.uri());
+            return self.error_response(id, &message, &none);
+        };
+        let host = authority
+            .host()
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_owned();
+        let fallback_authority = if authority.port_u16() == Some(443) {
+            authority.host().to_owned()
+        } else {
+            authority.as_str().to_owned()
+        };
+        let ca = match self.ensure_ca() {
+            Ok(ca) => ca,
+            Err(e) => {
+                let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
+                self.emit(Event::Request {
+                    id,
+                    method: "CONNECT".to_owned(),
+                    url: authority.as_str().to_owned(),
+                    orig_url: None,
+                    headers: Vec::new(),
+                    body: Bytes::new(),
+                });
+                return self.error_response(id, &e, &none);
+            }
+        };
+        self.shared.log.log(
+            Level::Debug,
+            CATEGORY,
+            &format!("Decrypting HTTPS for {}", authority.as_str()),
+        );
+        let server_cfg = ca.server_config(&host);
+        let on_upgrade = hyper::upgrade::on(&mut req);
+        let proxy = self.clone();
+        let label = authority.as_str().to_owned();
+        tokio::spawn(async move {
+            let Ok(upgraded) = on_upgrade.await else {
+                return;
+            };
+            let acceptor = tokio_rustls::TlsAcceptor::from(server_cfg);
+            let tls_stream = match acceptor.accept(TokioIo::new(upgraded)).await {
+                Ok(s) => s,
+                Err(e) => {
+                    proxy.shared.log.log(
+                        Level::Warn,
+                        CATEGORY,
+                        &format!("HTTPS handshake failed for {label}: {e}"),
+                    );
+                    return;
+                }
+            };
+            let service = service_fn(move |inner_req: hyper::Request<Incoming>| {
+                let proxy = proxy.clone();
+                let fallback = fallback_authority.clone();
+                async move { Ok::<_, Infallible>(proxy.handle_https(inner_req, &fallback).await) }
+            });
+            if let Err(e) = http1::Builder::new()
+                .serve_connection(TokioIo::new(tls_stream), service)
+                .await
+            {
+                let _ = e;
             }
         });
         let body = Full::new(Bytes::new())

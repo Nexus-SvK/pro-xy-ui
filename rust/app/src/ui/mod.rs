@@ -49,6 +49,9 @@ pub struct App {
     setup: setup::SetupState,
     compare: compare::CompareState,
     import: import::ImportState,
+    export_rx: Option<std::sync::mpsc::Receiver<Option<String>>>,
+    #[cfg(test)]
+    pub(crate) test_export_path: Option<PathBuf>,
 }
 
 pub struct RemoteView {
@@ -118,6 +121,9 @@ impl App {
             setup: setup::SetupState {
                 open: std::env::var("PRO_XY_SCREENSHOT_OPEN").as_deref() == Ok("setup"),
             },
+            export_rx: None,
+            #[cfg(test)]
+            test_export_path: None,
         };
         if app.settings.start_on_open {
             app.start();
@@ -179,32 +185,78 @@ impl App {
         }
     }
 
-    /// `listenAll` in this machine's config: off, only this machine can use the proxy.
-    fn listen_all_checkbox(&mut self, ui: &mut egui::Ui) {
+    fn config_bool_checkbox(
+        &mut self,
+        ui: &mut egui::Ui,
+        key: &str,
+        mut checked: bool,
+        label: &str,
+        hover: &str,
+    ) -> Option<bool> {
         let config = match self.control.config() {
             Ok(Some(c)) => c,
-            _ => return,
+            _ => return None,
         };
-        let mut open = config.listen_all();
-        let changed = ui
-            .checkbox(&mut open, "Let other machines use the proxy")
-            .on_hover_text(
-                "Off: only this machine can connect (localhost). On: anyone on your network \
-                 can send traffic through it. Saved as \"listenAll\" in the config.",
-            )
-            .changed();
-        if changed {
-            let mut value = config.value().clone();
-            if let Some(obj) = value.as_object_mut() {
-                if open {
-                    obj.insert("listenAll".into(), serde_json::Value::Bool(true));
-                } else {
-                    obj.remove("listenAll");
-                }
+        if !ui
+            .checkbox(&mut checked, label)
+            .on_hover_text(hover)
+            .changed()
+        {
+            return None;
+        }
+        let mut value = config.value().clone();
+        if let Some(obj) = value.as_object_mut() {
+            if checked {
+                obj.insert(key.into(), serde_json::Value::Bool(true));
+            } else {
+                obj.remove(key);
             }
-            if let Err(e) = self.control.set_config(value) {
-                self.flash(format!("Couldn't save the config: {e}"));
-            }
+        }
+        if let Err(e) = self.control.set_config(value) {
+            self.flash(format!("Couldn't save the config: {e}"));
+            return None;
+        }
+        Some(checked)
+    }
+
+    /// `listenAll` in this machine's config: off, only this machine can use the proxy.
+    fn listen_all_checkbox(&mut self, ui: &mut egui::Ui) {
+        let Some(open) = self.control.config().ok().flatten().map(|c| c.listen_all()) else {
+            return;
+        };
+        self.config_bool_checkbox(
+            ui,
+            "listenAll",
+            open,
+            "Let other machines use the proxy",
+            "Off: only this machine can connect (localhost). On: anyone on your network \
+             can send traffic through it. Saved as \"listenAll\" in the config.",
+        );
+    }
+
+    /// `decryptHttps` in this machine's config: off, CONNECT tunnels pass through untouched.
+    fn decrypt_https_checkbox(&mut self, ui: &mut egui::Ui) {
+        let Some(decrypt) = self
+            .control
+            .config()
+            .ok()
+            .flatten()
+            .map(|c| c.decrypt_https())
+        else {
+            return;
+        };
+        if self.config_bool_checkbox(
+            ui,
+            "decryptHttps",
+            decrypt,
+            "Decrypt HTTPS traffic",
+            "Off: HTTPS sites pass through encrypted as CONNECT tunnels. On: decrypts \
+                 HTTPS with a local Root CA so plugins and inspection work on https:// URLs. \
+                 Saved as \"decryptHttps\" in the config.",
+        ) == Some(true)
+            && let Err(e) = pro_xy::tls::CertAuthority::load_or_create(&self.home)
+        {
+            self.flash(format!("Couldn't create CA certificate: {e}"));
         }
     }
 
@@ -429,6 +481,7 @@ impl App {
                     }
                     if self.is_local() {
                         self.listen_all_checkbox(ui);
+                        self.decrypt_https_checkbox(ui);
                     }
                     if ui
                         .checkbox(
@@ -815,6 +868,14 @@ impl eframe::App for App {
         }
         self.store.poll();
         composer::poll(self);
+        if let Some(rx) = &self.export_rx
+            && let Ok(msg) = rx.try_recv()
+        {
+            self.export_rx = None;
+            if let Some(m) = msg {
+                self.flash(m);
+            }
+        }
         if let Some(ex) = self.selected.and_then(|seq| self.store.get(seq))
             && (self.held.as_ref().is_none_or(|h| h.seq != ex.seq)
                 || self.store.version != self.list.held_version)

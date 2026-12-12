@@ -173,3 +173,95 @@ async fn switching_listen_all_while_running_moves_the_listener() {
     assert!(TcpStream::connect(SocketAddr::new(ip, port)).await.is_err());
     assert!(TcpStream::connect(("127.0.0.1", port)).await.is_ok());
 }
+
+#[tokio::test]
+async fn decrypts_https_and_runs_plugins() {
+    let target = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let tport = target.local_addr().unwrap().port();
+    let (seen_tx, seen_rx) = tokio::sync::oneshot::channel::<String>();
+    tokio::spawn(async move {
+        let (mut s, _) = target.accept().await.unwrap();
+        let head = read_head(&mut s).await;
+        let _ = seen_tx.send(head);
+        s.write_all(b"HTTP/1.1 200 OK\r\nx-decrypted: no\r\ncontent-length: 2\r\n\r\nok")
+            .await
+            .unwrap();
+    });
+
+    let (port, proxy, mut events) = start_proxy(serde_json::json!({
+        "decryptHttps": true,
+        "plugins": ["pro-xy-url-replace", "pro-xy-header-replace"],
+        "pro-xy-url-replace": {
+            "replaces": [{
+                "pattern": "^https://example\\.test/hello$",
+                "replacement": format!("http://127.0.0.1:{tport}/rewritten")
+            }]
+        },
+        "pro-xy-header-replace": {
+            "replaces": [{
+                "urlPattern": ".*",
+                "response": true,
+                "header": "x-decrypted",
+                "pattern": "no",
+                "replacement": "yes"
+            }]
+        }
+    }))
+    .await;
+
+    let mut client = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    client
+        .write_all(b"CONNECT example.test:443 HTTP/1.1\r\nhost: example.test:443\r\n\r\n")
+        .await
+        .unwrap();
+    let connect_head = read_head(&mut client).await;
+    assert!(connect_head.starts_with("HTTP/1.1 200"), "{connect_head}");
+
+    let ca = proxy.ensure_ca().unwrap();
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(ca.ca_cert_der().clone()).unwrap();
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let tls_cfg = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(tls_cfg));
+    let server_name = rustls_pki_types::ServerName::try_from("example.test").unwrap();
+    let mut tls = connector.connect(server_name, client).await.unwrap();
+
+    tls.write_all(b"GET /hello HTTP/1.1\r\nhost: example.test\r\nconnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    let mut response = Vec::new();
+    tls.read_to_end(&mut response).await.unwrap();
+    let response_text = String::from_utf8(response).unwrap();
+    assert!(
+        response_text.starts_with("HTTP/1.1 200 OK"),
+        "{response_text}"
+    );
+    assert!(
+        response_text
+            .to_ascii_lowercase()
+            .contains("x-decrypted: yes"),
+        "{response_text}"
+    );
+    assert!(response_text.ends_with("\r\n\r\nok"), "{response_text}");
+
+    let target_head = seen_rx.await.unwrap();
+    assert!(
+        target_head.starts_with("GET /rewritten HTTP/1.1"),
+        "{target_head}"
+    );
+
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let seen = drain(&mut events);
+    assert!(seen.iter().any(|e| matches!(
+        e,
+        Event::Request { method, url, orig_url: Some(orig), .. }
+            if method == "GET"
+                && url == &format!("http://127.0.0.1:{tport}/rewritten")
+                && orig == "https://example.test/hello"
+    )));
+}

@@ -20,6 +20,7 @@ hyper-util = { version = "0.1.22", features = ["tokio"] }
 pro-xy = { version = "0.7.0", path = "../proxy" }
 memchr = "2.8.4"
 regress = "0.12.0"
+rfd = "0.18.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 similar = "3.2.1"

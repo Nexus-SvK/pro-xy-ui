@@ -406,18 +406,51 @@ pub fn downloads_dir(home: &Path) -> PathBuf {
         .unwrap_or_else(|| home.to_owned())
 }
 
+/// Serialized HAR ready to write once the user picks a file.
+pub struct PreparedHar {
+    pub text: String,
+    pub count: usize,
+    pub skipped: usize,
+    pub default_name: String,
+}
+
+pub fn prepare_har<'a>(
+    rows: impl IntoIterator<Item = &'a Exchange>,
+) -> Result<PreparedHar, String> {
+    let (doc, skipped) = har(rows);
+    let count = doc["log"]["entries"].as_array().map_or(0, Vec::len);
+    let text = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?;
+    let default_name = format!("pro-xy-{}.har", crate::compose::timestamp());
+    Ok(PreparedHar {
+        text,
+        count,
+        skipped,
+        default_name,
+    })
+}
+
+pub fn format_saved_message(path: &Path, count: usize, skipped: usize) -> String {
+    if skipped == 0 {
+        format!("Saved {count} requests to {}", path.display())
+    } else {
+        format!(
+            "Saved {count} requests to {} ({skipped} left out: HTTPS tunnels or unfinished)",
+            path.display()
+        )
+    }
+}
+
 /// Writes the HAR of `rows` to `dir/pro-xy-<timestamp>.har`; returns the file, how many
 /// requests it holds, and how many were left out.
+#[cfg(test)]
 pub fn save_har<'a>(
     dir: &Path,
     rows: impl IntoIterator<Item = &'a Exchange>,
 ) -> Result<(PathBuf, usize, usize), String> {
-    let (doc, skipped) = har(rows);
-    let count = doc["log"]["entries"].as_array().map_or(0, Vec::len);
-    let path = dir.join(format!("pro-xy-{}.har", crate::compose::timestamp()));
-    let text = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?;
-    std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok((path, count, skipped))
+    let prepared = prepare_har(rows)?;
+    let path = dir.join(&prepared.default_name);
+    std::fs::write(&path, &prepared.text).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok((path, prepared.count, prepared.skipped))
 }
 
 #[cfg(test)]

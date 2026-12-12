@@ -98,6 +98,12 @@ impl Config {
         truthy(self.value.get("listenAll"))
     }
 
+    /// `"decryptHttps": true` intercepts CONNECT tunnels with a local Root CA so plugins and
+    /// traffic inspection work on `https://` requests.
+    pub fn decrypt_https(&self) -> bool {
+        truthy(self.value.get("decryptHttps"))
+    }
+
     pub fn plugins(&self) -> Vec<String> {
         self.value
             .get("plugins")

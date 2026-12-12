@@ -111,11 +111,48 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
         ui.label("Then check it works (the request shows up in the list):");
         copy_row(app, ui, &test, "test command");
         ui.add_space(6.0);
+        ui.label(egui::RichText::new("HTTPS decryption").strong());
+        let decrypt = app
+            .control
+            .config()
+            .ok()
+            .flatten()
+            .is_some_and(|c| c.decrypt_https());
+        let ca_path = pro_xy::tls::ca_cert_path(&app.home);
+        if ca_path.is_file() {
+            ui.label("CA certificate (import this into your browser's Authorities to trust decrypted HTTPS):");
+            let ca_str = ca_path.display().to_string();
+            copy_row(app, ui, &ca_str, "CA certificate path");
+            copy_row(
+                app,
+                ui,
+                &format!("curl --cacert \"{ca_str}\" -x {local} https://example.com/"),
+                "HTTPS curl command",
+            );
+        } else {
+            ui.horizontal(|ui| {
+                ui.weak("No CA certificate yet.");
+                if ui.small_button("Generate CA").clicked() {
+                    match pro_xy::tls::CertAuthority::load_or_create(&app.home) {
+                        Ok(_) => app.flash(format!("Generated CA at {}", ca_path.display())),
+                        Err(e) => app.flash(format!("Couldn't generate CA: {e}")),
+                    }
+                }
+            });
+        }
+        ui.add_space(6.0);
         ui.label(egui::RichText::new("Good to know").strong());
-        ui.label(
-            "• HTTPS sites pass through encrypted: they show as CONNECT rows, and the rules \
-             (URL replace, auto responder…) apply to http:// requests only.",
-        );
+        if decrypt {
+            ui.label(
+                "• HTTPS decryption is on: https:// requests are decrypted with your local CA and \
+                 appear in the list; rules (URL replace, auto responder…) apply to them.",
+            );
+        } else {
+            ui.label(
+                "• HTTPS sites pass through encrypted as CONNECT rows. Tick \"Decrypt HTTPS \
+                 traffic\" in Open… (and trust the CA above) to inspect and rewrite https://.",
+            );
+        }
         ui.label(
             "• Browsers don't send localhost requests through a proxy by default. Point the \
              browser at the real address and let URL replace send it to localhost.",

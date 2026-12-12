@@ -218,29 +218,35 @@ fn imports_a_har_file_dropped_onto_the_window() {
 }
 
 #[test]
+fn toggles_decrypt_https_and_generates_ca() {
+    let dir = home(serde_json::json!({"plugins": []}), quiet());
+    let mut h = open(dir.path(), vec![]);
+    h.get_by_label("Open…").click();
+    h.run_steps(2);
+    h.get_by_label("Decrypt HTTPS traffic").click();
+    h.run_steps(2);
+    let saved = std::fs::read_to_string(dir.path().join(".pro-xyrc.json")).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(v.get("decryptHttps"), Some(&serde_json::Value::Bool(true)));
+    assert!(pro_xy::tls::ca_cert_path(dir.path()).is_file());
+
+    h.get_by_label("Setup…").click();
+    h.run_steps(2);
+    h.get_by_label("Close").click();
+    h.run_steps(2);
+}
+
+#[test]
 fn exports_the_list_as_har() {
     let dir = home(serde_json::json!({"plugins": []}), quiet());
     let har = sample_har(dir.path(), "in.har");
     let mut h = open(dir.path(), vec![har]);
-    h.get_by_label("Export HAR").click();
+    let out = dir.path().join("chosen.har");
+    h.state_mut().test_export_path = Some(out.clone());
+    h.get_by_label("Export HAR…").click();
     h.run_steps(3);
-    let exported: Vec<PathBuf> = std::fs::read_dir(dir.path())
-        .unwrap()
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| {
-            p.file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with("pro-xy-")
-        })
-        .collect();
-    assert_eq!(
-        exported.len(),
-        1,
-        "written to this HOME, not the real Downloads"
-    );
-    let (entries, _) =
-        crate::export::parse_har(&std::fs::read_to_string(&exported[0]).unwrap()).unwrap();
+    assert!(out.is_file(), "written to the chosen path");
+    let (entries, _) = crate::export::parse_har(&std::fs::read_to_string(&out).unwrap()).unwrap();
     assert_eq!(entries.len(), 4);
 }
 

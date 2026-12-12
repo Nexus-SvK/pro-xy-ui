@@ -199,3 +199,24 @@ or linked to their visible labels. Export HAR asks `xdg-user-dir` with the app's
 tests never write to the real Downloads folder.
 Consequences: Tests need no display (they run in CI). A control's visible text is part of
 what the tests look for: renaming a button means updating its test.
+
+## ADR-021: HTTPS decryption with a local Root CA and Export HAR save dialog
+Status: accepted (2026-12-12)
+Context: ADR-016 tunnelled HTTPS without reading it, so rules and traffic inspection could not
+apply to `https://` URLs. Separately, Export HAR (ADR-017) wrote directly to Downloads with no
+file-save dialog.
+Decision:
+- HTTPS decryption is opt-in via `"decryptHttps": true` in `~/.pro-xyrc.json` (and the
+  "Decrypt HTTPS traffic" checkbox in `Open…`). When off, CONNECT remains a passthrough tunnel.
+  When on, the proxy lazily creates or loads an ECDSA P-256 Root CA in `~/.pro-xy-ca/`
+  (`ca.crt` and `0600` `ca.key`, via `rcgen`), terminates TLS on upgraded CONNECT streams with
+  `tokio-rustls` using per-host leaf certificates cached in memory (max 512 entries, 365-day
+  validity, ALPN `http/1.1`), and feeds inner HTTP/1.1 requests into `process` so all five
+  plugins and traffic events apply to `https://` URLs. `Setup…` shows the CA path, a
+  "Generate CA" button when missing, and a `curl --cacert` command.
+- "Export HAR…" opens a native file-save dialog via `rfd` (`xdg-portal` on Linux, avoiding GTK3
+  dependencies) on a background thread so the window stays responsive, defaulting to the
+  Downloads folder and `pro-xy-<timestamp>.har`. Click-through tests use a `#[cfg(test)]`
+  path hook on `App`.
+Consequences: Clients must trust `~/.pro-xy-ca/ca.crt` before enabling `"decryptHttps"`.
+Tested in `proxy/src/tls.rs`, `proxy/tests/tunnel.rs`, and `app/src/ui/click_tests.rs`.

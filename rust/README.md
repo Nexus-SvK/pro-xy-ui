@@ -101,10 +101,16 @@ auto responses whose file doesn't exist yet; the Config tab lists problems in ev
 rules, header-replace and cookie-replace included, below the editor (ADR-018).
 
 **Sharing requests:** "Copy as curl" in a row's menu (right-click, also in the inspector) copies the
-request as the client sent it, with its original URL before URL replace. "Export HAR" above the
-list saves the requests on view (after the URL pattern) to `pro-xy-<time>.har` in your Downloads
-folder, for browser DevTools and other HTTP tools. HTTPS tunnels and unfinished requests are left
-out, and binary bodies are not kept, so the file says so instead (ADR-017).
+request as the client sent it, with its original URL before URL replace. "Export HAR…" above the
+list opens a file-save dialog (defaulting to `pro-xy-<time>.har` in your Downloads folder) to
+save the requests on view for browser DevTools and other HTTP tools. HTTPS tunnels and unfinished
+requests are left out, and binary bodies are not kept, so the file says so instead (ADR-017, ADR-021).
+
+**HTTPS decryption:** off by default (HTTPS passes through as CONNECT tunnels). Tick
+"Decrypt HTTPS traffic" in `Open…` (or set `"decryptHttps": true` in `~/.pro-xyrc.json`) to
+generate a local Root CA in `~/.pro-xy-ca/ca.crt` and decrypt `https://` traffic so all five
+plugins and the inspector work on it. "Setup…" shows the CA path to import into your browser
+or pass to `curl --cacert` (ADR-021).
 
 **Watching a pro-xy on another machine:** "Remote…" in the top bar, or
 `PRO_XY_TOKEN=… pro-xy-native --remote http://server:8000`. The other machine runs Node pro-xy

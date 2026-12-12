@@ -659,11 +659,12 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui) {
             app.store.clear();
         }
         let shown = app.list.filtered.len();
+        let exporting = app.export_rx.is_some();
         if ui
-            .add_enabled(shown > 0, egui::Button::new("Export HAR"))
+            .add_enabled(shown > 0 && !exporting, egui::Button::new("Export HAR…"))
             .on_hover_text(
-                "Saves the requests on view (after the URL pattern) as a HAR file in your \
-                 Downloads folder, for browser DevTools and other HTTP tools.",
+                "Saves the requests on view (after the URL pattern) as a HAR file, for browser \
+                 DevTools and other HTTP tools.",
             )
             .clicked()
         {
@@ -791,20 +792,44 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui) {
     });
 }
 
-/// Saves the rows on view as HAR and says where.
+/// Opens a file-save dialog for the rows on view as HAR and writes to the chosen file.
 fn export_har(app: &mut App) {
     let rows = app.store.rows();
     let on_view = app.list.filtered.iter().filter_map(|&i| rows.get(i));
-    let dir = crate::export::downloads_dir(&app.home);
-    let message = match crate::export::save_har(&dir, on_view) {
-        Ok((path, count, 0)) => format!("Saved {count} requests to {}", path.display()),
-        Ok((path, count, skipped)) => format!(
-            "Saved {count} requests to {} ({skipped} left out: HTTPS tunnels or unfinished)",
-            path.display()
-        ),
-        Err(e) => format!("Could not export: {e}"),
+    let prepared = match crate::export::prepare_har(on_view) {
+        Ok(p) => p,
+        Err(e) => {
+            app.flash(format!("Could not export: {e}"));
+            return;
+        }
     };
-    app.flash(message);
+    #[cfg(test)]
+    if let Some(path) = app.test_export_path.take() {
+        let message = match std::fs::write(&path, &prepared.text) {
+            Ok(()) => crate::export::format_saved_message(&path, prepared.count, prepared.skipped),
+            Err(e) => format!("Could not export: {}: {e}", path.display()),
+        };
+        app.flash(message);
+        return;
+    }
+
+    let dir = crate::export::downloads_dir(&app.home);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let wake = app.ctx_for_wake.clone();
+    app.export_rx = Some(rx);
+    std::thread::spawn(move || {
+        let picked = rfd::FileDialog::new()
+            .set_directory(&dir)
+            .set_file_name(&prepared.default_name)
+            .add_filter("HAR files", &["har"])
+            .save_file();
+        let msg = picked.map(|path| match std::fs::write(&path, &prepared.text) {
+            Ok(()) => crate::export::format_saved_message(&path, prepared.count, prepared.skipped),
+            Err(e) => format!("Could not export: {}: {e}", path.display()),
+        });
+        let _ = tx.send(msg);
+        wake.request_repaint();
+    });
 }
 
 fn group(n: usize) -> String {

@@ -29,7 +29,8 @@ plugins).
 | 14 | Import HAR (dialog, drag and drop, command line) | done |
 | 15 | Search requests (URLs, headers, bodies) | done |
 | 16 | Click-through tests of the window (ADR-020) | done |
+| 17 | HTTPS decryption with local Root CA and Export HAR file-save dialog (ADR-021) | done |
 
-Status (2026-12-11): all waves done. Window checked by screenshots on Fedora and on a clean Ubuntu 22.04 (Mesa). Memory: ~95 MB idle, ~102 MB with 1,000 requests kept, against ~245/~357 MB before (README.md). The Rust proxy matches all 58 cases (`node equivalence/run.mjs check target/debug/pro-xy-native`), 7 of them against a fixed Node bug instead of Node's recording (2026-12-12). Kept and fixed bugs: [KNOWN-BUGS.md](KNOWN-BUGS.md).
+Status (2026-12-12): all waves done. Window checked by screenshots on Fedora and on a clean Ubuntu 22.04 (Mesa). Memory: ~95 MB idle, ~102 MB with 1,000 requests kept, against ~245/~357 MB before (README.md). The Rust proxy matches all 58 cases (`node equivalence/run.mjs check target/debug/pro-xy-native`), 7 of them against a fixed Node bug instead of Node's recording (2026-12-12). Kept and fixed bugs: [KNOWN-BUGS.md](KNOWN-BUGS.md).
 
-Out of scope (ADR-003, ADR-014, ADR-016): Node plugins, decrypting HTTPS, watching pro-xy-native --headless remotely.
+Out of scope (ADR-003, ADR-014): Node plugins, watching pro-xy-native --headless remotely.
