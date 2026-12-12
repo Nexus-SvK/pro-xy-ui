@@ -220,3 +220,21 @@ Decision:
   path hook on `App`.
 Consequences: Clients must trust `~/.pro-xy-ca/ca.crt` before enabling `"decryptHttps"`.
 Tested in `proxy/src/tls.rs`, `proxy/tests/tunnel.rs`, and `app/src/ui/click_tests.rs`.
+
+Amended (2026-12-12, after review):
+- **The real server's certificate is checked.** The browser trusts pro-xy's CA in place of
+  the real server, so pro-xy must check the server for it: decrypted requests use a client
+  that trusts the system's roots plus the Mozilla roots in webpki-roots (the system store
+  covers a company's own root CA). A certificate that isn't trusted gets a 502 that says why,
+  never a valid padlock. Before this, decrypted traffic used the `secure: false` client, so a
+  fake site showed as genuine. That client stays for plain requests, the composer and replay,
+  and for decrypted requests that URL replace sent somewhere the user chose (dev servers with
+  self-signed certificates). The roots load on the first decrypted request.
+- **WebSockets work inside decrypted tunnels:** the inner connection is served with upgrades,
+  and a 101 from the server joins the two sides (plain-HTTP upgrades are unchanged).
+- **The CA's private key is created 0600, and its folder 0700**, from the start (it was
+  written with default permissions, then narrowed).
+Tested in `proxy/tests/tunnel.rs` (an untrusted server refused, a trusted one reached, URL
+replace to an untrusted dev server allowed, a WebSocket echoed) and `proxy/src/tls.rs`; by hand
+against expired.badssl.com, wrong.host.badssl.com, a self-signed server, and
+wss://echo.websocket.org.

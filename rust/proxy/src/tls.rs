@@ -57,7 +57,7 @@ impl CertAuthority {
 
         let (cert_pem, key_pem) = generate_ca_pem()?;
         let dir = ca_dir(home);
-        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        create_private_dir(&dir)?;
         std::fs::write(&cert_path, &cert_pem)
             .map_err(|e| format!("{}: {e}", cert_path.display()))?;
         write_private_key(&key_path, &key_pem)?;
@@ -245,15 +245,37 @@ fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// The CA's folder, readable only by its owner (0700). An existing folder is left as it is.
+fn create_private_dir(dir: &Path) -> Result<(), String> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder
+        .create(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))
+}
+
+/// Writes the CA's private key, created readable only by its owner (0600) from the start:
+/// anyone who reads it can impersonate any site to a browser that trusts the CA.
 fn write_private_key(path: &Path, key_pem: &str) -> Result<(), String> {
-    std::fs::write(path, key_pem).map_err(|e| format!("{}: {e}", path.display()))?;
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
     #[cfg(unix)]
     {
+        // A key file left by an earlier run may have wider permissions: narrow them first.
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))
             .map_err(|e| format!("{}: {e}", path.display()))?;
     }
-    Ok(())
+    file.write_all(key_pem.as_bytes())
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 #[cfg(test)]
@@ -278,5 +300,23 @@ mod tests {
 
         let ip_leaf = ca2.cert_for("127.0.0.1").unwrap();
         assert_eq!(ip_leaf.cert.len(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_key_and_its_folder_are_private_from_the_start() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        // A permissive umask must not matter: the modes are set when the files are created.
+        CertAuthority::load_or_create(dir.path()).unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&ca_dir(dir.path())), 0o700);
+        assert_eq!(mode(&ca_key_path(dir.path())), 0o600);
+        // An old key file with wider permissions is narrowed before the key goes in.
+        let old = dir.path().join("old.key");
+        std::fs::write(&old, "").unwrap();
+        std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_private_key(&old, "secret").unwrap();
+        assert_eq!(mode(&old), 0o600);
     }
 }

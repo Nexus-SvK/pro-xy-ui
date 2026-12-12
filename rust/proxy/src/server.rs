@@ -61,6 +61,24 @@ struct Shared {
     file: std::sync::Mutex<FileWatch>,
     reloads: AtomicU64,
     ca: std::sync::Mutex<Option<Arc<CertAuthority>>>,
+    /// The client for decrypted HTTPS, which checks the real server's certificate against
+    /// the trusted roots (built on first use: loading the system's roots takes a moment).
+    verified_client: std::sync::OnceLock<HttpsClient>,
+    /// Extra roots to trust for decrypted HTTPS (tests, or a private CA), added before first use.
+    extra_roots: std::sync::Mutex<Vec<rustls::pki_types::CertificateDer<'static>>>,
+}
+
+type HttpsClient = Client<hyper_rustls::HttpsConnector<HttpConnector>, Full<Bytes>>;
+
+/// Where a request came from, which decides how the real server's certificate is checked.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    /// A plain proxy request, the composer or replay: pro-xy's `secure: false` (any certificate,
+    /// for dev servers with self-signed ones).
+    Plain,
+    /// A request decrypted from an HTTPS tunnel: the browser trusts pro-xy's CA in place of the
+    /// real server, so the real server's certificate must be checked (ADR-021).
+    Decrypted,
 }
 
 /// The config file as last seen, and what is wrong with it, if anything (ADR-019).
@@ -131,8 +149,41 @@ impl Proxy {
                 }),
                 reloads: AtomicU64::new(0),
                 ca: std::sync::Mutex::new(None),
+                verified_client: std::sync::OnceLock::new(),
+                extra_roots: std::sync::Mutex::new(Vec::new()),
             }),
         }
+    }
+
+    /// Also trusts `root` when checking real servers' certificates for decrypted HTTPS. Takes
+    /// effect only before the first decrypted request (tests, or a private CA).
+    pub fn trust_upstream_root(&self, root: rustls::pki_types::CertificateDer<'static>) {
+        self.shared
+            .extra_roots
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(root);
+    }
+
+    fn verified_client(&self) -> HttpsClient {
+        self.shared
+            .verified_client
+            .get_or_init(|| {
+                let extra = self
+                    .shared
+                    .extra_roots
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                let (connector, count) = verifying_connector(extra);
+                self.shared.log.log(
+                    Level::Debug,
+                    CATEGORY,
+                    &format!("Checking decrypted HTTPS servers against {count} trusted roots"),
+                );
+                Client::builder(TokioExecutor::new()).build(connector)
+            })
+            .clone()
     }
 
     /// Returns the proxy's Root CA, loading or generating it under `home/.pro-xy-ca/` on first use.
@@ -401,7 +452,7 @@ impl Proxy {
             };
         }
         let url = req.uri().to_string();
-        self.handle_with_url(req, &url).await
+        self.handle_with_url(req, &url, Origin::Plain).await
     }
 
     async fn handle_https(
@@ -421,14 +472,20 @@ impl Proxy {
             let pq = req.uri().path_and_query().map_or("/", |p| p.as_str());
             format!("https://{host}{pq}")
         };
-        self.handle_with_url(req, &url).await
+        self.handle_with_url(req, &url, Origin::Decrypted).await
     }
 
     async fn handle_with_url(
         &self,
-        req: hyper::Request<Incoming>,
+        mut req: hyper::Request<Incoming>,
         url: &str,
+        origin: Origin,
     ) -> hyper::Response<ResBody> {
+        // A WebSocket (or other upgrade) inside a decrypted tunnel: keep the client's side of
+        // the connection, to join it to the server's once the server switches protocols.
+        let upgrade = (origin == Origin::Decrypted
+            && req.headers().contains_key(hyper::header::UPGRADE))
+        .then(|| hyper::upgrade::on(&mut req));
         let (parts, body) = req.into_parts();
         let headers = JsHeaders::from_raw(parts.headers.iter().map(|(k, v)| {
             (
@@ -447,7 +504,7 @@ impl Proxy {
                 );
             }
         };
-        self.process(parts.method.as_str(), url, headers, body)
+        self.process(parts.method.as_str(), url, headers, body, origin, upgrade)
             .await
     }
 
@@ -599,12 +656,11 @@ impl Proxy {
                 let fallback = fallback_authority.clone();
                 async move { Ok::<_, Infallible>(proxy.handle_https(inner_req, &fallback).await) }
             });
-            if let Err(e) = http1::Builder::new()
+            // with_upgrades: WebSockets inside the tunnel switch protocols on this connection.
+            let _ = http1::Builder::new()
                 .serve_connection(TokioIo::new(tls_stream), service)
-                .await
-            {
-                let _ = e;
-            }
+                .with_upgrades()
+                .await;
         });
         let body = Full::new(Bytes::new())
             .map_err(|never| match never {})
@@ -625,7 +681,9 @@ impl Proxy {
     ) -> Result<Sent, String> {
         let headers = JsHeaders::from_raw(headers.iter().map(|(k, v)| (k.as_str(), v.clone())));
         let started = std::time::Instant::now();
-        let response = self.process(method, url, headers, body).await;
+        let response = self
+            .process(method, url, headers, body, Origin::Plain, None)
+            .await;
         let (parts, mut body) = response.into_parts();
         let mut data = Vec::new();
         let mut truncated = false;
@@ -661,6 +719,8 @@ impl Proxy {
         url: &str,
         headers: JsHeaders,
         body: Bytes,
+        origin: Origin,
+        upgrade: Option<hyper::upgrade::OnUpgrade>,
     ) -> hyper::Response<ResBody> {
         let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
         let config = self.config();
@@ -703,7 +763,7 @@ impl Proxy {
 
         match answer {
             Some(file) => self.answer_with_file(id, &file, &pres).await,
-            None => self.forward(id, preq, &pres).await,
+            None => self.forward(id, preq, &pres, origin, upgrade).await,
         }
     }
 
@@ -792,6 +852,8 @@ impl Proxy {
         id: Id,
         preq: plugins::Request,
         pres: &plugins::Response,
+        origin: Origin,
+        upgrade: Option<hyper::upgrade::OnUpgrade>,
     ) -> hyper::Response<ResBody> {
         let target = match url::Url::parse(&preq.url) {
             Ok(u) if matches!(u.scheme(), "http" | "https") => u,
@@ -826,10 +888,35 @@ impl Proxy {
             Ok(r) => r,
             Err(e) => return self.error_response(id, &e.to_string(), pres),
         };
-        let response = match self.shared.client.request(request).await {
-            Ok(r) => r,
-            Err(e) => return self.error_response(id, &node_like_error(&e, &target), pres),
+        // A decrypted request goes to the server the browser asked for, which must prove who
+        // it is. One that URL replace sent elsewhere goes where the user chose (a dev server,
+        // often with a self-signed certificate), as pro-xy's `secure: false` always did.
+        let verify = origin == Origin::Decrypted && preq.orig_url.is_none();
+        let client = if verify {
+            self.verified_client()
+        } else {
+            self.shared.client.clone()
         };
+        let mut response = match client.request(request).await {
+            Ok(r) => r,
+            Err(e) => {
+                let message = untrusted_certificate(&e, &target)
+                    .unwrap_or_else(|| node_like_error(&e, &target));
+                return self.error_response(id, &message, pres);
+            }
+        };
+        if response.status() == hyper::StatusCode::SWITCHING_PROTOCOLS
+            && let Some(client_side) = upgrade
+        {
+            let server_side = hyper::upgrade::on(&mut response);
+            tokio::spawn(async move {
+                if let (Ok(c), Ok(s)) = (client_side.await, server_side.await) {
+                    let _ =
+                        tokio::io::copy_bidirectional(&mut TokioIo::new(c), &mut TokioIo::new(s))
+                            .await;
+                }
+            });
+        }
 
         let (parts, body) = response.into_parts();
         let reason = parts
@@ -867,6 +954,76 @@ impl Proxy {
     }
 }
 
+/// The 502 text when a decrypted request's server showed a certificate that isn't trusted.
+fn untrusted_certificate(
+    e: &hyper_util::client::legacy::Error,
+    target: &url::Url,
+) -> Option<String> {
+    let mut source: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(e);
+    while let Some(s) = source {
+        let text = s.to_string();
+        if text.contains("invalid peer certificate") {
+            let host = target.host_str().unwrap_or("");
+            let why = [
+                ("UnknownIssuer", "issued by an authority nobody trusts"),
+                ("CaUsedAsEndEntity", "self-signed"),
+                ("NotValidForName", "made for a different name"),
+                ("Expired", "expired"),
+                ("NotValidYet", "not valid yet"),
+                ("Revoked", "revoked"),
+            ]
+            .into_iter()
+            .find(|(code, _)| text.contains(code))
+            .map_or_else(
+                || {
+                    text.trim_start_matches("invalid peer certificate: ")
+                        .to_owned()
+                },
+                |(_, words)| words.to_owned(),
+            );
+            return Some(format!(
+                "The server for {host} showed a certificate that isn't trusted ({why}), so pro-xy \
+                 didn't connect: with HTTPS decryption, pro-xy checks the real server on the \
+                 browser's behalf"
+            ));
+        }
+        source = s.source();
+    }
+    None
+}
+
+/// An HTTPS connector that checks certificates against the system's trusted roots and the
+/// Mozilla roots bundled in webpki-roots (so a company's own root CA in the system store
+/// works too), plus `extra`. Returns it and how many roots it trusts.
+#[expect(
+    deprecated,
+    reason = "ring, as in https_connector: aws-lc-rs would need CMake and a C toolchain"
+)]
+fn verifying_connector(
+    extra: Vec<rustls::pki_types::CertificateDer<'static>>,
+) -> (hyper_rustls::HttpsConnector<HttpConnector>, usize) {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    // Unreadable or unparsable system certificates are skipped; the bundled roots remain.
+    roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+    for cert in extra {
+        let _ = roots.add(cert);
+    }
+    let count = roots.len();
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let tls = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("INFALLIBLE: ring supports the default protocol versions")
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let connector = hyper_rustls::HttpsConnectorBuilder::new()
+        .with_tls_config(tls)
+        .https_or_http()
+        .enable_http1()
+        .build();
+    (connector, count)
+}
+
 fn header_list(headers: &ResHeaders) -> Vec<(String, String)> {
     headers
         .lines()
@@ -889,8 +1046,10 @@ fn build_response(
         response.extensions_mut().insert(phrase);
     }
     let map = response.headers_mut();
+    let switching = status == 101;
     for (name, value) in headers.lines() {
-        if HOP_BY_HOP.contains(&name) {
+        // A 101 must say what it switches to (`connection: upgrade`, `upgrade: websocket`).
+        if HOP_BY_HOP.contains(&name) && !(switching && name.eq_ignore_ascii_case("connection")) {
             continue;
         }
         if let (Ok(n), Ok(v)) = (

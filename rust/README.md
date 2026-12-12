@@ -110,7 +110,11 @@ requests are left out, and binary bodies are not kept, so the file says so inste
 "Decrypt HTTPS traffic" in `Open…` (or set `"decryptHttps": true` in `~/.pro-xyrc.json`) to
 generate a local Root CA in `~/.pro-xy-ca/ca.crt` and decrypt `https://` traffic so all five
 plugins and the inspector work on it. "Setup…" shows the CA path to import into your browser
-or pass to `curl --cacert` (ADR-021).
+or pass to `curl --cacert` (ADR-021). With decryption on, pro-xy checks each real server's
+certificate on the browser's behalf: a site with a certificate that isn't trusted gets a 502
+explaining why instead of a padlock (URL replace may still send requests to a dev server with a
+self-signed certificate). Keep `~/.pro-xy-ca/ca.key` private: whoever has it can impersonate any
+site to a browser that trusts the CA.
 
 **Watching a pro-xy on another machine:** "Remote…" in the top bar, or
 `PRO_XY_TOKEN=… pro-xy-native --remote http://server:8000`. The other machine runs Node pro-xy
