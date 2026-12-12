@@ -150,6 +150,10 @@ pub struct Store {
     pub body_limit: usize,
     /// Requests since the last clear, including ones the row limit dropped.
     pub received: u64,
+    /// New requests are not captured (pause); ones already on the list still finish.
+    paused: bool,
+    /// Requests not captured since the pause began.
+    pub skipped: u64,
     /// Changes whenever anything visible changes (for caches in the views).
     pub version: u64,
     jobs: mpsc::Sender<Job>,
@@ -191,6 +195,8 @@ impl Store {
             max_rows,
             body_limit,
             received: 0,
+            paused: false,
+            skipped: 0,
             version: 0,
             jobs,
             results,
@@ -215,6 +221,19 @@ impl Store {
         self.live.clear();
         self.received = 0;
         self.generation += 1;
+        self.version += 1;
+    }
+
+    pub fn paused(&self) -> bool {
+        self.paused
+    }
+
+    /// Pausing starts a new count of the requests left out.
+    pub fn set_paused(&mut self, paused: bool) {
+        if paused && !self.paused {
+            self.skipped = 0;
+        }
+        self.paused = paused;
         self.version += 1;
     }
 
@@ -274,6 +293,11 @@ impl Store {
                 headers,
                 body,
             } => {
+                if self.paused {
+                    // Its later events find no live row and are dropped too.
+                    self.skipped += 1;
+                    return;
+                }
                 let seq = self.next_seq;
                 self.next_seq += 1;
                 let (host, path) = if method == "CONNECT" {
@@ -619,5 +643,33 @@ mod tests {
             ex.res.flags,
             ["[encrypted HTTPS tunnel: 2,000,000 bytes received]"]
         );
+    }
+
+    #[test]
+    fn a_pause_leaves_out_new_requests_but_lets_listed_ones_finish() {
+        let mut s = store(10);
+        s.apply(request(1, "http://a.test/before"));
+        s.set_paused(true);
+        s.apply(request(2, "http://a.test/during"));
+        s.apply(Event::Response {
+            id: 2,
+            status: 200,
+            headers: vec![],
+        });
+        // The request listed before the pause still gets its response.
+        s.apply(Event::Response {
+            id: 1,
+            status: 201,
+            headers: vec![],
+        });
+        assert_eq!(s.rows().len(), 1);
+        assert_eq!(s.rows()[0].status, Some(201));
+        assert_eq!((s.skipped, s.received), (1, 1));
+        s.set_paused(false);
+        s.apply(request(3, "http://a.test/after"));
+        assert_eq!(s.rows().len(), 2);
+        // A new pause counts from zero.
+        s.set_paused(true);
+        assert_eq!(s.skipped, 0);
     }
 }

@@ -63,6 +63,11 @@ use the proxy keeps working. The list shows each tunnel's host and sizes but not
 and the plugins don't apply to it: URL replace and the auto responder work on `http://` only
 (ADR-016).
 
+**Pause and filters:** "Pause" above the list stops adding new requests (the proxy keeps
+working, and requests already listed still finish) and counts the ones left out; "Resume"
+captures again. Next to the URL pattern, filter by status (2xx, 3xx, 4xx, 5xx, 4xx and 5xx, or
+no response yet) and by method; both are remembered like the URL pattern.
+
 **Config file edits apply right away:** while the proxy runs, it reads `~/.pro-xyrc.json` every
 second and applies a change made in an editor, as the window's own edits apply (a new port moves
 the proxy). If the file has an error or is deleted, the proxy keeps its current config and the

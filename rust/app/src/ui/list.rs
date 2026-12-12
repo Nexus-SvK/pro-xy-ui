@@ -5,51 +5,56 @@ use eframe::egui;
 use egui_extras::{Column, TableBuilder};
 
 use super::App;
-use crate::settings::COLUMNS;
+use crate::settings::{COLUMNS, StatusFilter};
 use crate::store::{BodyState, Exchange, header};
 
 #[derive(Default)]
 pub struct ListState {
     filter: Option<Filter>,
     filtered: Vec<usize>,
-    filtered_key: (u64, String, bool),
+    filtered_key: (u64, String, bool, StatusFilter, String),
     pub held_version: u64,
     scroll_to: Option<usize>,
 }
 
-/// The URL filter (a JavaScript regular expression, as in the Tauri app) and "replaced only".
+/// The list's filters: the URL (a JavaScript regular expression, as in the Tauri app),
+/// "replaced only", the status and the method.
 pub struct Filter {
     pattern: Option<regress::Regex>,
     pub error: Option<String>,
     replaced_only: bool,
+    status: StatusFilter,
+    method: String,
 }
 
 impl Filter {
-    pub fn new(pattern: &str, replaced_only: bool) -> Self {
-        if pattern.trim().is_empty() {
-            return Self {
-                pattern: None,
-                error: None,
-                replaced_only,
-            };
-        }
-        match regress::Regex::new(pattern) {
-            Ok(re) => Self {
-                pattern: Some(re),
-                error: None,
-                replaced_only,
-            },
-            Err(e) => Self {
-                pattern: None,
-                error: Some(e.to_string()),
-                replaced_only,
-            },
+    pub fn new(pattern: &str, replaced_only: bool, status: StatusFilter, method: &str) -> Self {
+        let (pattern, error) = if pattern.trim().is_empty() {
+            (None, None)
+        } else {
+            match regress::Regex::new(pattern) {
+                Ok(re) => (Some(re), None),
+                Err(e) => (None, Some(e.to_string())),
+            }
+        };
+        Self {
+            pattern,
+            error,
+            replaced_only,
+            status,
+            method: method.to_owned(),
         }
     }
 
     /// Matches the URL, or the original URL of a replaced request.
     pub fn matches(&self, ex: &Exchange) -> bool {
         if self.replaced_only && ex.orig_url.is_none() {
+            return false;
+        }
+        if !self.status.matches(ex.status) {
+            return false;
+        }
+        if !self.method.is_empty() && ex.method != self.method {
             return false;
         }
         match &self.pattern {
@@ -343,9 +348,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         app.store.version,
         app.settings.url_pattern.clone(),
         app.settings.replaced_only,
+        app.settings.status_filter,
+        app.settings.method_filter.clone(),
     );
     if app.list.filtered_key != key || app.list.filter.is_none() {
-        let filter = Filter::new(&app.settings.url_pattern, app.settings.replaced_only);
+        let filter = Filter::new(
+            &app.settings.url_pattern,
+            app.settings.replaced_only,
+            app.settings.status_filter,
+            &app.settings.method_filter,
+        );
         app.list.filtered = app
             .store
             .rows()
@@ -425,11 +437,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 response.context_menu(|ui| row_menu(ui, ex, running, local, &mut actions));
             });
         });
-    if rows.is_empty() {
+    let empty = if rows.is_empty() && app.store.paused() {
+        Some("Capture is paused. Press Resume to see new requests.")
+    } else if rows.is_empty() {
+        Some("No requests yet. Point a browser or app at the proxy to see its traffic here.")
+    } else if filtered.is_empty() {
+        Some("No request matches the filters above.")
+    } else {
+        None
+    };
+    if let Some(text) = empty {
         ui.add_space(30.0);
-        ui.vertical_centered(|ui| {
-            ui.weak("No requests yet. Point a browser or app at the proxy to see its traffic here.")
-        });
+        ui.vertical_centered(|ui| ui.weak(text));
     }
     super::apply_actions(app, ui.ctx(), actions);
 }
@@ -515,6 +534,19 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui) {
                 }
             }
         });
+        let paused = app.store.paused();
+        if ui
+            .add(egui::Button::new(if paused { "Resume" } else { "Pause" }).selected(paused))
+            .on_hover_text(if paused {
+                "Capture new requests again"
+            } else {
+                "Stop adding new requests to the list (the proxy keeps working; requests \
+                 already listed still finish)"
+            })
+            .clicked()
+        {
+            app.store.set_paused(!paused);
+        }
         if ui.button("Clear").clicked() {
             app.store.clear();
         }
@@ -536,7 +568,7 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui) {
         let mut edit = egui::TextEdit::singleline(&mut app.settings.url_pattern)
             .hint_text("regular expression")
             .font(egui::TextStyle::Monospace)
-            .desired_width(ui.available_width() - 120.0);
+            .desired_width((ui.available_width() - 400.0).max(120.0));
         if error.is_some() {
             edit = edit.text_color(egui::Color32::from_rgb(214, 69, 69));
         }
@@ -547,6 +579,50 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui) {
         };
         if r.changed() {
             app.list.filter = None;
+            app.save_settings();
+        }
+        let before = (
+            app.settings.status_filter,
+            app.settings.method_filter.clone(),
+        );
+        egui::ComboBox::from_id_salt("status-filter")
+            .selected_text(app.settings.status_filter.label())
+            .width(130.0)
+            .show_ui(ui, |ui| {
+                for f in StatusFilter::ALL {
+                    ui.selectable_value(&mut app.settings.status_filter, f, f.label());
+                }
+            });
+        let method_text = if app.settings.method_filter.is_empty() {
+            "Any method".to_owned()
+        } else {
+            app.settings.method_filter.clone()
+        };
+        egui::ComboBox::from_id_salt("method-filter")
+            .selected_text(method_text)
+            .width(100.0)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut app.settings.method_filter, String::new(), "Any method");
+                // The methods on the list, and the chosen one even when none is listed now.
+                let mut methods: Vec<String> = app
+                    .store
+                    .rows()
+                    .iter()
+                    .map(|ex| ex.method.clone())
+                    .collect();
+                methods.push(app.settings.method_filter.clone());
+                methods.retain(|m| !m.is_empty());
+                methods.sort();
+                methods.dedup();
+                for m in methods {
+                    ui.selectable_value(&mut app.settings.method_filter, m.clone(), m);
+                }
+            });
+        if (
+            app.settings.status_filter,
+            app.settings.method_filter.clone(),
+        ) != before
+        {
             app.save_settings();
         }
         let shown = app.list.filtered.len();
@@ -563,6 +639,12 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui) {
             ));
         }
         ui.label(count);
+        if app.store.paused() {
+            ui.colored_label(
+                egui::Color32::from_rgb(214, 158, 46),
+                format!("Paused: {} not captured", group(app.store.skipped as usize)),
+            );
+        }
     });
 }
 
@@ -584,4 +666,69 @@ fn export_har(app: &mut App) {
 
 fn group(n: usize) -> String {
     crate::decode::group_thousands(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::Store;
+    use bytes::Bytes;
+    use pro_xy::events::Event;
+    use std::sync::Arc;
+
+    fn rows() -> Store {
+        let mut s = Store::new(10, 1024, Arc::new(|| {}));
+        for (id, method, status) in [
+            (1, "GET", Some(200)),
+            (2, "POST", Some(201)),
+            (3, "GET", Some(304)),
+            (4, "DELETE", Some(404)),
+            (5, "GET", Some(502)),
+            (6, "PUT", None),
+        ] {
+            s.apply(Event::Request {
+                id,
+                method: method.into(),
+                url: format!("http://a.test/{id}"),
+                orig_url: None,
+                headers: vec![],
+                body: Bytes::new(),
+            });
+            if let Some(status) = status {
+                s.apply(Event::Response {
+                    id,
+                    status,
+                    headers: vec![],
+                });
+            }
+        }
+        s
+    }
+
+    fn ids(store: &Store, filter: &Filter) -> Vec<String> {
+        store
+            .rows()
+            .iter()
+            .filter(|ex| filter.matches(ex))
+            .map(|ex| ex.path.trim_start_matches('/').to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn filters_by_status_and_method() {
+        let s = rows();
+        let f = |status, method: &str| Filter::new("", false, status, method);
+        assert_eq!(ids(&s, &f(StatusFilter::Any, "")).len(), 6);
+        assert_eq!(ids(&s, &f(StatusFilter::Success, "")), ["1", "2"]);
+        assert_eq!(ids(&s, &f(StatusFilter::Redirect, "")), ["3"]);
+        assert_eq!(ids(&s, &f(StatusFilter::ClientError, "")), ["4"]);
+        assert_eq!(ids(&s, &f(StatusFilter::ServerError, "")), ["5"]);
+        assert_eq!(ids(&s, &f(StatusFilter::Errors, "")), ["4", "5"]);
+        assert_eq!(ids(&s, &f(StatusFilter::Pending, "")), ["6"]);
+        assert_eq!(ids(&s, &f(StatusFilter::Any, "GET")), ["1", "3", "5"]);
+        assert_eq!(ids(&s, &f(StatusFilter::Errors, "GET")), ["5"]);
+        // With the URL pattern too.
+        let both = Filter::new("/[35]$", false, StatusFilter::Any, "GET");
+        assert_eq!(ids(&s, &both), ["3", "5"]);
+    }
 }
