@@ -130,3 +130,22 @@ contents. A target that can't be reached answers 502 with Node's wording
 Consequences: Rewriting HTTPS traffic (URL replace, auto responder on https:// URLs) needs
 decryption with a CA certificate the user installs: not done, a separate, larger change.
 Tested in `proxy/tests/tunnel.rs`.
+
+## ADR-017: Copy as curl and HAR export
+Status: accepted (2026-12-12)
+Context: Captured requests had to be retyped to share them or replay them elsewhere. The store
+keeps JSON bodies formatted and sorted for reading, so the text as sent was gone.
+Decision: "Copy as curl" (row and inspector menu) gives the request as the client sent it: its
+original URL, its headers without host, content-length, connection and pro-xy's own, the body
+as `--data-raw`, `--compressed` for an accept-encoding, single-quoted for a POSIX shell. It is
+refused for HTTPS tunnels and for binary or cut request bodies. "Export HAR" (above the list)
+writes HAR 1.2 of the requests on view to the Downloads folder (`xdg-user-dir DOWNLOAD`, else
+~/Downloads, else HOME), with no file dialog to keep dependencies down; the window says where.
+Entries hold the URL as forwarded, with a comment naming the original URL when URL replace
+changed it, and the bodies as sent; tunnels and unfinished requests are left out, and binary,
+cut or aborted bodies are noted in `comment`. When formatting changes a JSON body, the store
+now also keeps the text as sent (`Body::original`), which Replay also uses now: it had
+resent the formatted, sorted JSON.
+Consequences: JSON bodies that formatting changes are held twice: 107 → 110 MB with 1,000
+requests of ~3 KB JSON kept (Fedora 45, NVIDIA, PSS, three runs). Exports checked against the
+HAR schema with har-validator 5.

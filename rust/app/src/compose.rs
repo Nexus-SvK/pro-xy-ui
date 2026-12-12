@@ -119,7 +119,7 @@ pub fn cannot_replay(ex: &Exchange) -> Option<String> {
 /// The captured request as the client sent it (before pro-xy's replaces).
 pub fn replay_request(ex: &Exchange) -> Result<Outgoing, String> {
     let mut out = parse_request(&composer_text(ex)).map_err(|(_, e)| e)?;
-    out.body = ex.req.text.as_deref().unwrap_or("").to_owned();
+    out.body = ex.req.sent_text().unwrap_or("").to_owned();
     Ok(out)
 }
 

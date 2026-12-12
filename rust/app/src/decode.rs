@@ -20,6 +20,10 @@ pub struct DecodeInput<'a> {
 pub struct Decoded {
     /// Text to show; None for binary bodies.
     pub text: Option<String>,
+    /// The text as it was sent, when `text` is reformatted (JSON formatted & sorted).
+    pub original: Option<String>,
+    /// The text was cut at `max_chars`.
+    pub cut: bool,
     /// Notes shown above the body, like "[GZIP decoded]".
     pub flags: Vec<String>,
 }
@@ -138,7 +142,7 @@ pub fn decode_body(input: &DecodeInput) -> Decoded {
             None => {
                 flags.push(format!("[{encoding} not decoded]"));
                 flags.push(format!("[binary, {} bytes]", bytes.len()));
-                return Decoded { text: None, flags };
+                return Decoded::binary(flags);
             }
             Some((data, complete)) => {
                 if data.is_empty() && !complete {
@@ -147,7 +151,7 @@ pub fn decode_body(input: &DecodeInput) -> Decoded {
                         encoding.to_uppercase()
                     ));
                     flags.push(format!("[binary, {} bytes]", bytes.len()));
-                    return Decoded { text: None, flags };
+                    return Decoded::binary(flags);
                 }
                 let name = if encoding == "br" {
                     "BROTLI".to_owned()
@@ -168,33 +172,58 @@ pub fn decode_body(input: &DecodeInput) -> Decoded {
     let t = input.media_type;
     if !bytes.is_empty() && (is_binary_type(t) || looks_binary(&bytes)) {
         flags.push(format!("[binary, {} bytes]", bytes.len()));
-        return Decoded { text: None, flags };
+        return Decoded::binary(flags);
     }
 
     let mut text = decode_text(&bytes, input.charset);
+    let mut original = None;
     if !text.is_empty() && is_json_type(t) {
         if partial {
             flags.push("[JSON not formatted: body incomplete]".to_owned());
         } else {
             match serde_json::from_str::<serde_json::Value>(&text) {
                 Ok(v) => {
-                    text = stable_stringify(&v);
+                    let formatted = stable_stringify(&v);
+                    if formatted != text {
+                        original = Some(std::mem::replace(&mut text, formatted));
+                    }
                     flags.push("[JSON formatted & sorted]".to_owned());
                 }
                 Err(_) => flags.push("[UNPARSABLE JSON]".to_owned()),
             }
         }
     }
+    let mut cut = false;
     if text.chars().count() > input.max_chars {
         text = text.chars().take(input.max_chars).collect();
         flags.push(format!(
             "[text cut at {} characters]",
             group_thousands(input.max_chars)
         ));
+        cut = true;
+    }
+    if let Some(o) = &mut original
+        && o.chars().count() > input.max_chars
+    {
+        *o = o.chars().take(input.max_chars).collect();
+        cut = true;
     }
     Decoded {
         text: Some(text),
+        original,
+        cut,
         flags,
+    }
+}
+
+impl Decoded {
+    fn binary(flags: Vec<String>) -> Self {
+        Self {
+            text: None,
+            original: None,
+            cut: false,
+            flags,
+        }
     }
 }
 
@@ -283,14 +312,23 @@ mod tests {
     }
 
     #[test]
+    fn keeps_the_sent_text_only_when_formatting_changed_it() {
+        let d = decode_body(&input(br#"{"b":1,"a":[1,2]}"#, "application/json", None));
+        assert_eq!(d.original.as_deref(), Some(r#"{"b":1,"a":[1,2]}"#));
+        assert_ne!(d.text.as_deref(), d.original.as_deref());
+        let already = d.text.clone().unwrap();
+        let again = decode_body(&input(already.as_bytes(), "application/json", None));
+        assert_eq!((again.original, again.text), (None, Some(already)));
+        let plain = decode_body(&input(b"{not json", "text/plain", None));
+        assert_eq!(plain.original, None);
+    }
+
+    #[test]
     fn binary_charset_and_limits() {
         let png = [0x89, b'P', b'N', b'G', 0, 0, 1, 2];
         assert_eq!(
             decode_body(&input(&png, "image/png", None)),
-            Decoded {
-                text: None,
-                flags: vec!["[binary, 8 bytes]".into()]
-            }
+            Decoded::binary(vec!["[binary, 8 bytes]".into()])
         );
         assert_eq!(decode_body(&input(&png, "", None)).text, None);
         let mut latin = input(&[b'c', b'a', b'f', 0xe9], "text/plain", None);

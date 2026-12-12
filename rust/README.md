@@ -27,7 +27,7 @@ warning instead of answering 502 (KNOWN-BUGS.md).
 | Folder | What |
 | --- | --- |
 | `proxy/` | the proxy library: config, the five plugins, JavaScript regexes, server, events |
-| `app/` | the binary: `--headless`, or the egui window (list, inspector, composer, rule editors, raw config, logs, remote proxies) |
+| `app/` | the binary: `--headless`, or the egui window (list, inspector, composer, rule editors, raw config, logs, remote proxies, curl and HAR export) |
 | `equivalence/` | records Node pro-xy and checks a build against it |
 | `packaging/` | desktop entry, icon, and the `.tgz` installer (the `.deb`/`.rpm` metadata is in `app/Cargo.toml`) |
 
@@ -62,6 +62,12 @@ or put `"listenAll": true` in `~/.pro-xyrc.json` (ADR-015).
 use the proxy keeps working. The list shows each tunnel's host and sizes but not its contents,
 and the plugins don't apply to it: URL replace and the auto responder work on `http://` only
 (ADR-016).
+
+**Sharing requests:** "Copy as curl" in a row's menu (right-click, also in the inspector) copies the
+request as the client sent it, with its original URL before URL replace. "Export HAR" above the
+list saves the requests on view (after the URL pattern) to `pro-xy-<time>.har` in your Downloads
+folder, for browser DevTools and other HTTP tools. HTTPS tunnels and unfinished requests are left
+out, and binary bodies are not kept, so the file says so instead (ADR-017).
 
 **Watching a pro-xy on another machine:** "Remote…" in the top bar, or
 `PRO_XY_TOKEN=… pro-xy-native --remote http://server:8000`. The other machine runs Node pro-xy

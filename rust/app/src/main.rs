@@ -4,6 +4,7 @@
 mod compose;
 mod control;
 mod decode;
+mod export;
 mod png;
 mod remote;
 mod settings;

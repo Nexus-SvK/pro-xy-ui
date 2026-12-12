@@ -274,6 +274,14 @@ pub fn row_menu(
             None,
         );
     }
+    let curl_why = crate::export::cannot_curl(ex);
+    item(
+        ui,
+        "Copy as curl",
+        curl_why.is_none(),
+        &|| Action::Copy("curl command", crate::export::curl(ex)),
+        curl_why,
+    );
     item(
         ui,
         "Copy request & response",
@@ -510,6 +518,17 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui) {
         if ui.button("Clear").clicked() {
             app.store.clear();
         }
+        let shown = app.list.filtered.len();
+        if ui
+            .add_enabled(shown > 0, egui::Button::new("Export HAR"))
+            .on_hover_text(
+                "Saves the requests on view (after the URL pattern) as a HAR file in your \
+                 Downloads folder, for browser DevTools and other HTTP tools.",
+            )
+            .clicked()
+        {
+            export_har(app);
+        }
     });
     ui.horizontal(|ui| {
         ui.label("URL pattern");
@@ -545,6 +564,22 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui) {
         }
         ui.label(count);
     });
+}
+
+/// Saves the rows on view as HAR and says where.
+fn export_har(app: &mut App) {
+    let rows = app.store.rows();
+    let on_view = app.list.filtered.iter().filter_map(|&i| rows.get(i));
+    let dir = crate::export::downloads_dir(&app.home);
+    let message = match crate::export::save_har(&dir, on_view) {
+        Ok((path, count, 0)) => format!("Saved {count} requests to {}", path.display()),
+        Ok((path, count, skipped)) => format!(
+            "Saved {count} requests to {} ({skipped} left out: HTTPS tunnels or unfinished)",
+            path.display()
+        ),
+        Err(e) => format!("Could not export: {e}"),
+    };
+    app.flash(message);
 }
 
 fn group(n: usize) -> String {

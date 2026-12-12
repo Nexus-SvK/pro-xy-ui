@@ -4,7 +4,7 @@
 mod composer;
 mod config_lists;
 mod inspector;
-mod list;
+pub mod list;
 mod logs;
 mod raw_config;
 

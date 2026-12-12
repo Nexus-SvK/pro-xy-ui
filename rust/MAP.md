@@ -20,6 +20,7 @@ plugins).
 | 5 | Memory check, packaging, CI | done |
 | 6 | Watch a remote Node pro-xy (ADR-014) | done |
 | 7 | Listen on this machine only (ADR-015), tunnel HTTPS (ADR-016) | done |
+| 8 | Copy as curl, HAR export (ADR-017) | done |
 
 Status (2026-12-11): all waves done. Window checked by screenshots on Fedora and on a clean Ubuntu 22.04 (Mesa). Memory: ~95 MB idle, ~102 MB with 1,000 requests kept, against ~245/~357 MB before (README.md). The Rust proxy matches all 58 cases (`node equivalence/run.mjs check target/debug/pro-xy-native`), 7 of them against a fixed Node bug instead of Node's recording (2026-12-12). Kept and fixed bugs: [KNOWN-BUGS.md](KNOWN-BUGS.md).
 

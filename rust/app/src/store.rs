@@ -38,10 +38,17 @@ pub struct Body {
     pub aborted: bool,
     /// Decoded text; None while streaming and for binary bodies.
     pub text: Option<Arc<str>>,
+    /// The text as sent, when `text` is reformatted for reading (JSON formatted & sorted).
+    pub original: Option<Arc<str>>,
     pub flags: Vec<String>,
 }
 
 impl Body {
+    /// The text as it was sent (not reformatted), for copying as curl, HAR and replay.
+    pub fn sent_text(&self) -> Option<&str> {
+        self.original.as_deref().or(self.text.as_deref())
+    }
+
     fn new() -> Self {
         Self {
             state: BodyState::Streaming,
@@ -50,6 +57,7 @@ impl Body {
             cut: false,
             aborted: false,
             text: None,
+            original: None,
             flags: Vec::new(),
         }
     }
@@ -246,6 +254,8 @@ impl Store {
             };
             body.state = BodyState::Done;
             body.text = decoded.text.map(Arc::from);
+            body.original = decoded.original.map(Arc::from);
+            body.cut |= decoded.cut;
             let mut flags = decoded.flags;
             flags.append(&mut body.flags);
             body.flags = flags;
@@ -308,6 +318,7 @@ impl Store {
                 req.cut = (keep as u64) < req.bytes;
                 req.flags.clear();
                 req.text = None;
+                req.original = None;
                 self.finish_body(seq, Side::Request, body[..keep].to_vec());
             }
             Event::Response {
