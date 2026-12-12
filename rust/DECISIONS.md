@@ -238,3 +238,33 @@ Tested in `proxy/tests/tunnel.rs` (an untrusted server refused, a trusted one re
 replace to an untrusted dev server allowed, a WebSocket echoed) and `proxy/src/tls.rs`; by hand
 against expired.badssl.com, wrong.host.badssl.com, a self-signed server, and
 wss://echo.websocket.org.
+
+## ADR-022: Terminal commands and a background service
+Status: accepted (2026-12-12)
+Context: On a server, or over SSH, there is no screen for the window; the proxy ran only in the
+foreground (`--headless`), and its traffic and rules could be seen and changed only in the
+window or by editing JSON.
+Decision:
+- **A local control socket.** A running proxy (headless, the service, or the window's) serves
+  a Unix socket under HOME (`~/.local/state/pro-xy-native/control.sock`, folder 0700, socket
+  0600; `$XDG_RUNTIME_DIR/pro-xy-native-<hash of HOME>.sock` when HOME's path is too long for a
+  socket). Nothing listens on the network, and other users can't connect; over SSH, logging in
+  as the user is the authentication. One JSON command per connection: `status`, or `events`,
+  which streams every traffic event as a JSON line (bodies in base64; a slow reader is told how
+  many it missed). A second proxy can't take over a live socket; a stale file is replaced.
+- **`pro-xy-native tail`** feeds those events into the window's own store, decoding, filters
+  and search, and prints each finished request once, as a line (colored on a terminal) or
+  JSON (`--json`, with `--bodies` the bodies as sent). It waits for a proxy, and follows it
+  across restarts. A full-screen terminal UI can come later on the same socket.
+- **`pro-xy-native rules`** lists, adds, removes and switches rules in `~/.pro-xyrc.json`,
+  refusing (unless `--force`) a rule the proxy would skip (`plugins::check`, ADR-018); a running
+  proxy reloads the file (ADR-019). `rules check` exits 1 on problems, for CI.
+- **`pro-xy-native service`** writes and enables a systemd user unit running `--headless`
+  (Restart=on-failure); `--at-boot` turns on lingering so it starts before anyone logs in.
+  `--headless` now also stops cleanly on SIGTERM and removes its socket.
+Consequences: No new dependencies (hand-written argument parsing and base64). Unix only.
+Tested in `proxy/tests/control_socket.rs`, `app/src/cli/`, the live click test (the window's
+proxy answers `status`), and by hand: headless with three `tail`s, `rules add` while running,
+a restart under `tail`; and in a Fedora container with systemd, as an ordinary user: `service
+install --at-boot`, traffic and `tail` through the service, `systemctl --user restart`, a
+reboot (the proxy was running again before any login), `service uninstall`.

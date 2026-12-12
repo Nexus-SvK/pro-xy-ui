@@ -1,4 +1,5 @@
 pub mod config;
+pub mod control_socket;
 pub mod events;
 pub mod headers;
 pub mod jsregex;

@@ -414,6 +414,9 @@ fn live_traffic_shows_up_and_config_edits_apply() {
             .front()
             .is_some_and(|ex| ex.res.state == crate::store::BodyState::Done)
     });
+    // The window's proxy also answers `pro-xy-native status` and `tail` (ADR-022).
+    let status = crate::cli::ask_status(dir.path()).expect("the control socket answers");
+    assert_eq!(status["port"], port);
     h.get_by_label("/hello").click();
     h.run_steps(3);
     assert!(h.state().selected.is_some());

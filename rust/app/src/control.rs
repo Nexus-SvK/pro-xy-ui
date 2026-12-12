@@ -34,6 +34,9 @@ pub struct Control {
     home: PathBuf,
     sink: Sink,
     events: UnboundedReceiver<Event>,
+    /// Passes events on to `pro-xy-native tail` through the control socket (ADR-022).
+    hub: pro_xy::control_socket::Hub,
+    socket_task: Option<JoinHandle<()>>,
     proxy: Option<Proxy>,
     task: Option<JoinHandle<std::io::Result<()>>>,
     pub status: Status,
@@ -53,6 +56,8 @@ impl Control {
             home: home.to_owned(),
             sink,
             events,
+            hub: Default::default(),
+            socket_task: None,
             proxy: None,
             task: None,
             status: Status::Stopped,
@@ -115,6 +120,10 @@ impl Control {
         proxy.log_start();
         let runner = proxy.clone();
         self.task = Some(self.runtime.spawn(async move { runner.run().await }));
+        self.socket_task = Some(
+            self.runtime
+                .spawn(serve_socket(proxy.clone(), self.hub.clone())),
+        );
         self.proxy = Some(proxy);
         self.reloads_seen = 0;
         self.status = Status::Running { port, open };
@@ -122,6 +131,9 @@ impl Control {
     }
 
     pub fn stop(&mut self) {
+        if let Some(task) = self.socket_task.take() {
+            task.abort();
+        }
         if let Some(task) = self.task.take() {
             task.abort();
         }
@@ -171,6 +183,7 @@ impl Control {
     /// New events since the last call, and notices a proxy that stopped on its own.
     pub fn poll(&mut self, mut each: impl FnMut(Event)) {
         while let Ok(event) = self.events.try_recv() {
+            self.hub.publish(&event);
             each(event);
         }
         if self.task.as_ref().is_some_and(JoinHandle::is_finished) {
@@ -191,4 +204,19 @@ impl Drop for Control {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+/// Serves the control socket for `proxy`; when it can't (another proxy serves it), says so in
+/// the log and carries on without it.
+pub async fn serve_socket(proxy: Proxy, hub: pro_xy::control_socket::Hub) {
+    #[cfg(unix)]
+    if let Err(e) = pro_xy::control_socket::serve(proxy.clone(), hub).await {
+        proxy.log().log(
+            pro_xy::log::Level::Warn,
+            "pro-xy",
+            &format!("No control socket (pro-xy-native tail won't see this proxy): {e}"),
+        );
+    }
+    #[cfg(not(unix))]
+    let _ = (proxy, hub);
 }

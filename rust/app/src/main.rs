@@ -1,6 +1,7 @@
 //! pro-xy-native: pro-xy and its window in one Rust binary (rust/DECISIONS.md).
 //! `--headless` runs only the proxy, as the `pro-xy` command did (ADR-010).
 
+mod cli;
 mod compose;
 mod control;
 mod decode;
@@ -27,14 +28,18 @@ fn usage() -> &'static str {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("{}", usage());
-        return ExitCode::SUCCESS;
-    }
     let Some(home) = home() else {
         eprintln!("HOME is not set");
         return ExitCode::FAILURE;
     };
+    // Terminal commands: `pro-xy-native tail`, `rules`, `status`, `service` (ADR-022).
+    if let Some(command) = args.first().filter(|a| cli::COMMANDS.contains(&a.as_str())) {
+        return cli::run(command, &args[1..], &home);
+    }
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("{}\n\n{}", usage(), cli::usage());
+        return ExitCode::SUCCESS;
+    }
     if args.iter().any(|a| a == "--headless") {
         return headless(&home);
     }
@@ -91,6 +96,22 @@ fn window(home: &std::path::Path, remote: Option<String>, har_files: Vec<PathBuf
     }
 }
 
+/// Ctrl+C, or SIGTERM (how systemd and `kill` stop a service).
+async fn stop_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}
+
 /// The proxy alone, as pro-xy: a missing config becomes `{}`, the log also goes to stdout.
 fn headless(home: &std::path::Path) -> ExitCode {
     let config = match pro_xy::config::load(home, true) {
@@ -113,9 +134,19 @@ fn headless(home: &std::path::Path) -> ExitCode {
         }
     };
     runtime.block_on(async {
-        let proxy = pro_xy::Proxy::new(home, config, true, None);
+        // Traffic goes to the control socket, for `pro-xy-native tail` (ADR-022).
+        let (sink, mut events) = pro_xy::events::Sink::new(std::sync::Arc::new(|| {}));
+        let hub = pro_xy::control_socket::Hub::default();
+        let proxy = pro_xy::Proxy::new(home, config, true, Some(sink));
         proxy.log_start();
-        tokio::select! {
+        let fanout = hub.clone();
+        tokio::spawn(async move {
+            while let Some(event) = events.recv().await {
+                fanout.publish(&event);
+            }
+        });
+        tokio::spawn(control::serve_socket(proxy.clone(), hub));
+        let result = tokio::select! {
             result = proxy.run() => match result {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
@@ -124,7 +155,9 @@ fn headless(home: &std::path::Path) -> ExitCode {
                     ExitCode::FAILURE
                 }
             },
-            _ = tokio::signal::ctrl_c() => ExitCode::SUCCESS,
-        }
+            () = stop_signal() => ExitCode::SUCCESS,
+        };
+        let _ = std::fs::remove_file(pro_xy::control_socket::socket_path(home));
+        result
     })
 }

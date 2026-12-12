@@ -63,6 +63,26 @@ use the proxy keeps working. The list shows each tunnel's host and sizes but not
 and the plugins don't apply to it: URL replace and the auto responder work on `http://` only
 (ADR-016).
 
+**From a terminal (also over SSH):**
+
+```bash
+pro-xy-native tail                          # every finished request, one line each
+pro-xy-native tail --status errors --search ORD-1042 --bodies
+pro-xy-native tail --json | jq .url         # for scripts
+pro-xy-native status                        # is one running? which port?
+pro-xy-native rules                         # list rules, numbered, with problems
+pro-xy-native rules add url --pattern //prod/ --replacement //dev/
+pro-xy-native rules disable url 2           # rules --help lists every kind and option
+pro-xy-native service install --at-boot     # run --headless in the background, from boot
+```
+
+`tail` follows the proxy that is running for your user (the background service, `--headless`,
+or the window's), with the window's filters and search, and waits for it when it restarts. It
+reaches it through a socket in `~/.local/state/pro-xy-native/` that only you can open; nothing
+listens on the network. `rules` edits `~/.pro-xyrc.json` with the window's checks, and a
+running proxy applies it within a second. `service` installs a systemd *user* service (no root;
+it runs as you, with your config); `--at-boot` starts it before anyone logs in (ADR-022).
+
 **Search requests:** the Search field above the list shows only the requests that contain a
 text anywhere: URL, headers or bodies (as the inspector shows them), ignoring case. The inspector
 highlights it in the request on view. It works with the other filters, and it isn't remembered
