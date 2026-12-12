@@ -63,6 +63,16 @@ use the proxy keeps working. The list shows each tunnel's host and sizes but not
 and the plugins don't apply to it: URL replace and the auto responder work on `http://` only
 (ADR-016).
 
+**Logins behind URL replace (OAuth2):** a backend reached through a replace sees the replaced
+address (`localhost:8080`), so a login like Spring Security's builds its `redirect_uri` to it
+and the identity provider sends the browser around the proxy. Tick "Send X-Forwarded headers"
+in the URL replace tab (`"forwardedHeaders": true` in the `pro-xy-url-replace` section, or
+`pro-xy-native rules forwarded-headers on`): replaced requests then carry the address the
+browser asked for as X-Forwarded-Host, -Proto and -Port. Spring Boot uses them with
+`server.forward-headers-strategy=framework`. The identity provider must still allow that
+`redirect_uri`; with HTTPS decryption you can browse the real dev address and replace only the
+API path, so the URI it already allows keeps working (ADR-023).
+
 **From a terminal (also over SSH):**
 
 ```bash

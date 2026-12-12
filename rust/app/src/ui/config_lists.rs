@@ -38,6 +38,8 @@ pub struct Spec {
     blank: fn() -> Map<String, Value>,
     order_note: Option<&'static str>,
     file_key: Option<&'static str>,
+    /// Section switches beside "enabled": (key, label, hover text).
+    options: &'static [(&'static str, &'static str, &'static str)],
 }
 
 fn s(item: &Map<String, Value>, k: &str) -> String {
@@ -97,6 +99,14 @@ pub static URL_REPLACE: Spec = Spec {
     },
     order_note: Some("Replaces apply in order, each to the result of the one before."),
     file_key: None,
+    options: &[(
+        "forwardedHeaders",
+        "Send X-Forwarded headers",
+        "Replaced requests carry the address the browser asked for as X-Forwarded-Host, \
+         -Proto and -Port, so the backend builds its redirects (an OAuth2 login's \
+         redirect_uri, say) to that address. Spring Boot reads them with \
+         server.forward-headers-strategy=framework.",
+    )],
 };
 
 pub static DELAY: Spec = Spec {
@@ -131,6 +141,7 @@ pub static DELAY: Spec = Spec {
     },
     order_note: None,
     file_key: None,
+    options: &[],
 };
 
 pub static AUTO_RESPONDER: Spec = Spec {
@@ -208,6 +219,7 @@ pub static AUTO_RESPONDER: Spec = Spec {
     },
     order_note: Some("The first matching response wins."),
     file_key: Some("target"),
+    options: &[],
 };
 
 type Warnings = Vec<Vec<(Option<&'static str>, String)>>;
@@ -446,6 +458,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, spec: &'static Spec) {
             }
         });
     });
+    if section.is_some() && !spec.options.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            for &(key, label, help) in spec.options {
+                let mut on = section
+                    .as_ref()
+                    .is_some_and(|s| pro_xy::config::truthy(s.get(key)));
+                if ui.checkbox(&mut on, label).on_hover_text(help).changed() {
+                    edit(app, spec, |s, _| {
+                        s.insert(key.into(), on.into());
+                    });
+                }
+            }
+        });
+    }
     if !loaded {
         ui.colored_label(WARN, format!("{} is not in the config's \"plugins\", so these rules have no effect. Add it in the Config tab and restart the proxy.", spec.plugin));
     }

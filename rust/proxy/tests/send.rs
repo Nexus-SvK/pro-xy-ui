@@ -428,3 +428,75 @@ async fn the_rule_checker_describes_what_the_proxy_does() {
         assert_eq!(sent.status, expected, "status {status}");
     }
 }
+
+/// A target that answers every request with its x-forwarded-* header lines.
+async fn forwarded_echo() -> u16 {
+    let target = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = target.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let (mut s, _) = target.accept().await.unwrap();
+            let mut buf = vec![0; 4096];
+            let n = s.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+            let lines: Vec<&str> = req
+                .lines()
+                .filter(|l| l.starts_with("x-forwarded-"))
+                .collect();
+            let body = lines.join(" | ");
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            s.write_all(reply.as_bytes()).await.unwrap();
+        }
+    });
+    port
+}
+
+async fn forwarded_seen(forwarded_headers: bool, sent: &[(String, String)]) -> String {
+    let port = forwarded_echo().await;
+    let home = tempfile::tempdir().unwrap();
+    let config = Config::from_value(serde_json::json!({
+        "port": 1,
+        "plugins": ["pro-xy-url-replace"],
+        "pro-xy-url-replace": {
+            "forwardedHeaders": forwarded_headers,
+            "replaces": [{"pattern": "^http://pro-xy\\.test:8080/", "replacement": format!("http://127.0.0.1:{port}/")}]
+        }
+    }))
+    .unwrap();
+    let proxy = Proxy::new(home.path(), config, false, None);
+    let got = proxy
+        .send(
+            "GET",
+            "http://pro-xy.test:8080/uroanps/svc/oauth2/authorization/uniqa",
+            sent,
+            Bytes::new(),
+            1024,
+        )
+        .await
+        .unwrap();
+    String::from_utf8(got.body.to_vec()).unwrap()
+}
+
+#[tokio::test]
+async fn forwarded_headers_carry_the_address_before_the_replace() {
+    // ADR-023: the backend builds its OAuth2 redirect_uri from the browser's address.
+    assert_eq!(
+        forwarded_seen(true, &[]).await,
+        "x-forwarded-host: pro-xy.test:8080 | x-forwarded-proto: http | x-forwarded-port: 8080"
+    );
+    // One value each, ours, even when the request came with its own.
+    let stale = [("X-Forwarded-Host".to_owned(), "elsewhere".to_owned())];
+    assert_eq!(
+        forwarded_seen(true, &stale).await,
+        "x-forwarded-host: pro-xy.test:8080 | x-forwarded-proto: http | x-forwarded-port: 8080"
+    );
+    // Off (as in Node): nothing added, what came is passed on.
+    assert_eq!(forwarded_seen(false, &[]).await, "");
+    assert_eq!(
+        forwarded_seen(false, &stale).await,
+        "x-forwarded-host: elsewhere"
+    );
+}

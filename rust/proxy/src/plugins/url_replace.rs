@@ -1,4 +1,7 @@
-//! pro-xy-url-replace 1.0 (github:Nexus-SvK/pro-xy-url-replace#v1.0.0), lib/proxyUrlReplace.js.
+//! pro-xy-url-replace 1.0 (github:Nexus-SvK/pro-xy-url-replace#v1.0.0), lib/proxyUrlReplace.js,
+//! plus one option Node doesn't have (ADR-023): `"forwardedHeaders": true` sends the address the
+//! browser asked for as X-Forwarded-Host, -Proto and -Port, so a backend behind a replace (Spring's
+//! OAuth2 login, say) builds its redirects to that address and not to the replaced one.
 
 use serde_json::Value;
 
@@ -121,6 +124,10 @@ pub fn exec(ctx: &Context, req: &mut Request, res: &mut Response) -> Result<Step
         return Ok(Step::Continue);
     };
 
+    if truthy(section.get("forwardedHeaders")) {
+        set_forwarded(ctx, req, &orig);
+    }
+
     if let Some(names) = section
         .get("replaceBackHeaders")
         .and_then(Value::as_array)
@@ -153,6 +160,26 @@ pub fn exec(ctx: &Context, req: &mut Request, res: &mut Response) -> Result<Step
         }
     }
     Ok(Step::Continue)
+}
+
+/// X-Forwarded-Host, -Proto and -Port from the URL before the replace, replacing any the
+/// request came with: what the browser asked for is what the backend should build URLs from.
+fn set_forwarded(ctx: &Context, req: &mut Request, orig: &str) {
+    let parsed = url::Url::parse(orig).ok();
+    let (Some(u), Some(host)) = (parsed, host_of(orig)) else {
+        ctx.log(
+            Level::Warn,
+            NAME,
+            format!("No X-Forwarded headers: '{orig}' has no host"),
+        );
+        return;
+    };
+    let port = u.port_or_known_default().unwrap_or(80);
+    req.headers.set("x-forwarded-host", H::One(host));
+    req.headers
+        .set("x-forwarded-proto", H::One(u.scheme().to_owned()));
+    req.headers
+        .set("x-forwarded-port", H::One(port.to_string()));
 }
 
 #[cfg(test)]

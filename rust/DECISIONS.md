@@ -268,3 +268,19 @@ proxy answers `status`), and by hand: headless with three `tail`s, `rules add` w
 a restart under `tail`; and in a Fedora container with systemd, as an ordinary user: `service
 install --at-boot`, traffic and `tail` through the service, `systemctl --user restart`, a
 reboot (the proxy was running again before any login), `service uninstall`.
+
+## ADR-023: X-Forwarded headers for replaced requests
+Status: accepted (2026-12-12)
+Context: A backend reached through URL replace sees the replaced address in Host. Spring
+Security's OAuth2 login builds its `redirect_uri` from it (`http://localhost:8080/…/login/oauth2/
+code/…`), so after the login the browser goes around the proxy, or the identity provider refuses
+the URI. Header replace can't help: it only changes headers the request already has.
+Decision: an option of the url-replace section, `"forwardedHeaders": true` (off by default, so
+the plugin still matches Node's). When a replace applied, the request gets X-Forwarded-Host
+(host and non-default port), X-Forwarded-Proto and X-Forwarded-Port of the URL before the first
+replace, replacing any the client sent. Switched in the URL replace tab ("Send X-Forwarded
+headers") and with `pro-xy-native rules forwarded-headers on|off`.
+Consequences: The backend has to trust the headers (Spring Boot:
+`server.forward-headers-strategy=framework`). X-Forwarded-For is not sent. Tested in
+`proxy/tests/send.rs`, a click test, the rules tests, and by hand: the headless binary in front
+of a server answering 302, with replaceBackHeaders rewriting its Location back.

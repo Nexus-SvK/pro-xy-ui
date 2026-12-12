@@ -435,3 +435,20 @@ fn live_traffic_shows_up_and_config_edits_apply() {
     });
     h.state_mut().control.stop();
 }
+
+#[test]
+fn switches_on_forwarded_headers_for_url_replace() {
+    let dir = home(
+        serde_json::json!({"plugins": ["pro-xy-url-replace"], "pro-xy-url-replace": {"disabled": false, "replaces": []}}),
+        serde_json::json!({"start_on_open": false, "view": "UrlReplace"}),
+    );
+    let mut h = open(dir.path(), vec![]);
+    h.get_by_label("Send X-Forwarded headers").click();
+    h.run_steps(2);
+    let saved = std::fs::read_to_string(dir.path().join(".pro-xyrc.json")).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(
+        v["pro-xy-url-replace"]["forwardedHeaders"],
+        serde_json::Value::Bool(true)
+    );
+}

@@ -176,6 +176,8 @@ pro-xy-native rules check                exit 1 if a rule won't work as meant (f
 pro-xy-native rules add KIND OPTIONS [--first] [--force]
 pro-xy-native rules remove KIND N
 pro-xy-native rules enable|disable KIND [N]   one rule, or the whole kind
+pro-xy-native rules forwarded-headers on|off  replaced requests carry the browser's address
+                                         as X-Forwarded-Host/-Proto/-Port (OAuth2 logins)
 
 Kinds and their options (* required):\n",
     );
@@ -311,6 +313,9 @@ fn list(config: &Value, only: Option<&Kind>, out: &mut String) {
         ));
         if let Some(note) = not_loaded_note(config, k) {
             out.push_str(&format!("  {note}\n"));
+        }
+        if k.plugin == "pro-xy-url-replace" && truthy(section.get("forwardedHeaders")) {
+            out.push_str("  sends X-Forwarded-Host/-Proto/-Port with the original address\n");
         }
         for p in problems
             .iter()
@@ -485,6 +490,22 @@ pub fn run(args: &[String], home: &Path) -> Result<ExitCode, String> {
             println!("{} rule {} {}d", k.name, i + 1, action);
             Ok(ExitCode::SUCCESS)
         }
+        "forwarded-headers" => {
+            let on = match a.words.get(1).map(String::as_str) {
+                Some("on") => true,
+                Some("off") => false,
+                _ => return Err("forwarded-headers on or off?".into()),
+            };
+            let k = kind("url-replace")?;
+            items_mut(&mut config, k)?;
+            config[k.plugin]["forwardedHeaders"] = on.into();
+            save(home, config)?;
+            println!(
+                "Replaced requests {} X-Forwarded-Host/-Proto/-Port.",
+                if on { "now carry" } else { "no longer carry" }
+            );
+            Ok(ExitCode::SUCCESS)
+        }
         other => Err(format!("unknown action {other:?}\n\n{}", help())),
     }
 }
@@ -510,6 +531,20 @@ mod tests {
 
     fn saved(home: &Path) -> Value {
         load(home).unwrap()
+    }
+
+    #[test]
+    fn switches_forwarded_headers_on_and_off() {
+        let dir = home_with(json!({"plugins": ["pro-xy-url-replace"]}));
+        let h = dir.path();
+        ok(h, &["forwarded-headers", "on"]);
+        assert_eq!(saved(h)["pro-xy-url-replace"]["forwardedHeaders"], true);
+        let mut out = String::new();
+        list(&saved(h), None, &mut out);
+        assert!(out.contains("X-Forwarded-Host"), "{out}");
+        ok(h, &["forwarded-headers", "off"]);
+        assert_eq!(saved(h)["pro-xy-url-replace"]["forwardedHeaders"], false);
+        assert!(rules(h, &["forwarded-headers", "maybe"]).is_err());
     }
 
     #[test]
