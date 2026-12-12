@@ -304,6 +304,12 @@ impl App {
         }
     }
 
+    /// The message in the status bar, if one is showing.
+    #[cfg(test)]
+    pub fn notice_text(&self) -> Option<&str> {
+        self.notice.as_ref().map(|(text, _)| text.as_str())
+    }
+
     fn copy(&mut self, ctx: &egui::Context, what: &str, text: String) {
         ctx.copy_text(text);
         self.flash(format!("Copied {what}"));
@@ -873,3 +879,6 @@ impl eframe::App for App {
         self.control.stop();
     }
 }
+
+#[cfg(test)]
+mod click_tests;

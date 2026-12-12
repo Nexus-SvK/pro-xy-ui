@@ -163,12 +163,14 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
         ui.add_space(6.0);
         ui.label(egui::RichText::new("Or a file anywhere").strong());
         ui.horizontal(|ui| {
-            let r = ui.add(
-                egui::TextEdit::singleline(&mut app.import.path)
-                    .hint_text("/path/to/file.har")
-                    .font(egui::TextStyle::Monospace)
-                    .desired_width(440.0),
-            );
+            let r = ui
+                .add(
+                    egui::TextEdit::singleline(&mut app.import.path)
+                        .hint_text("/path/to/file.har")
+                        .font(egui::TextStyle::Monospace)
+                        .desired_width(440.0),
+                )
+                .accessible_name("Path of a HAR file");
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if (ui
                 .add_enabled(

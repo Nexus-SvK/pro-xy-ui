@@ -116,6 +116,11 @@ and opening response files are for this machine's proxy only.
 process); the Node proxy and this app can't both use the same port; pro-xy-native --headless
 can't be watched remotely.
 
+**Click-through tests:** `app/src/ui/click_tests.rs` drives the real window with egui_kittest:
+clicking buttons, typing, opening menus and dropping files through its accessibility tree, in a
+temporary HOME, without a screen. They run with `cargo test` (also in CI) and fail when a control
+has no accessible name, so the window stays usable with a screen reader (ADR-020).
+
 **Development hook:** `PRO_XY_SCREENSHOT=shot.png` saves one frame after `PRO_XY_SCREENSHOT_MS`
 (default 2500) and quits; `PRO_XY_SCREENSHOT_SELECT=last` selects the newest request first; `PRO_XY_SCREENSHOT_OPEN=setup`
 opens the Setup dialog, `=compare` compares the first and last requests, and `=import` opens Import HAR; `PRO_XY_SCREENSHOT_SEARCH=text` searches the list.

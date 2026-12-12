@@ -33,6 +33,12 @@ pub struct Filter {
 }
 
 impl ListState {
+    /// The positions of the rows on view, after the filters and search.
+    #[cfg(test)]
+    pub fn visible(&self) -> &[usize] {
+        &self.filtered
+    }
+
     /// The newest request the list shows (after the filters and search).
     pub fn last_visible_seq(&self, store: &crate::store::Store) -> Option<u64> {
         self.filtered
@@ -588,19 +594,20 @@ fn keyboard(app: &mut App, ui: &egui::Ui, actions: &mut Vec<Action>) {
 
 fn toolbar(app: &mut App, ui: &mut egui::Ui) {
     ui.horizontal_wrapped(|ui| {
-        ui.label("Max rows");
+        let label = ui.label("Max rows");
         if ui
             .add(
                 egui::DragValue::new(&mut app.settings.max_rows)
                     .range(10..=100_000)
                     .speed(10),
             )
+            .labelled_by(label.id)
             .changed()
         {
             app.store.set_max_rows(app.settings.max_rows);
             app.save_settings();
         }
-        ui.label("Body limit");
+        let label = ui.label("Body limit");
         if ui
             .add(
                 egui::DragValue::new(&mut app.settings.body_limit_kb)
@@ -608,6 +615,7 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui) {
                     .suffix(" KB")
                     .speed(16),
             )
+            .labelled_by(label.id)
             .changed()
         {
             app.store.body_limit = app.settings.body_limit_kb * 1024;
@@ -670,7 +678,7 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui) {
         }
     });
     ui.horizontal(|ui| {
-        ui.label("URL pattern");
+        let pattern_label = ui.label("URL pattern");
         let error = app.list.filter.as_ref().and_then(|f| f.error.clone());
         let mut edit = egui::TextEdit::singleline(&mut app.settings.url_pattern)
             .hint_text("regular expression")
@@ -679,7 +687,7 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui) {
         if error.is_some() {
             edit = edit.text_color(egui::Color32::from_rgb(214, 69, 69));
         }
-        let r = ui.add(edit);
+        let r = ui.add(edit).labelled_by(pattern_label.id);
         let r = match &error {
             Some(e) => r.on_hover_text(e),
             None => r.on_hover_text("Shows requests whose URL (or original URL) matches."),
@@ -699,7 +707,9 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui) {
                 for f in StatusFilter::ALL {
                     ui.selectable_value(&mut app.settings.status_filter, f, f.label());
                 }
-            });
+            })
+            .response
+            .accessible_name("Status filter");
         let method_text = if app.settings.method_filter.is_empty() {
             "Any method".to_owned()
         } else {
@@ -724,7 +734,9 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui) {
                 for m in methods {
                     ui.selectable_value(&mut app.settings.method_filter, m.clone(), m);
                 }
-            });
+            })
+            .response
+            .accessible_name("Method filter");
         if (
             app.settings.status_filter,
             app.settings.method_filter.clone(),
@@ -754,16 +766,19 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui) {
         }
     });
     ui.horizontal(|ui| {
-        ui.label("Search");
+        let label = ui.label("Search");
         let before = app.list.search.clone();
-        let r = ui.add(
-            egui::TextEdit::singleline(&mut app.list.search)
-                .hint_text("text in URLs, headers or bodies")
-                .desired_width((ui.available_width() - 40.0).max(120.0)),
-        );
+        let r = ui
+            .add(
+                egui::TextEdit::singleline(&mut app.list.search)
+                    .hint_text("text in URLs, headers or bodies")
+                    .desired_width((ui.available_width() - 40.0).max(120.0)),
+            )
+            .labelled_by(label.id);
         if !app.list.search.is_empty()
             && ui
                 .small_button("×")
+                .accessible_name("Clear the search")
                 .on_hover_text("Clear the search")
                 .clicked()
         {

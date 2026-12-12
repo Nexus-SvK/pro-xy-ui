@@ -749,7 +749,7 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
         ));
         ui.add_space(6.0);
         for (n, f) in spec.fields.iter().enumerate() {
-            ui.label(
+            let label = ui.label(
                 egui::RichText::new(if f.required {
                     f.label.to_owned()
                 } else {
@@ -764,7 +764,9 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
             } else {
                 egui::TextEdit::singleline(&mut editing.values[n]).font(egui::TextStyle::Monospace)
             };
-            let r = ui.add(edit.hint_text(f.hint).desired_width(f32::INFINITY));
+            let r = ui
+                .add(edit.hint_text(f.hint).desired_width(f32::INFINITY))
+                .labelled_by(label.id);
             if n == 0
                 && editing.index.is_none()
                 && !editing.tried

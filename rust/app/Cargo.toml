@@ -28,6 +28,7 @@ url = "2.5.9"
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "handshake"] }
 
 [dev-dependencies]
+egui_kittest = { version = "0.38.0", default-features = false, features = ["eframe"] }
 tempfile = "3.27.0"
 
 # Release packages: `cargo deb -p pro-xy-native` and `cargo generate-rpm -p app`

@@ -184,3 +184,18 @@ nothing; editors that write a new file and rename it are covered the same way.
 Consequences: A broken save from an editor shows as a warning for up to a second before the
 next good save is applied. Unsaved edits in the Config tab still get its "changed outside
 this editor" banner.
+
+## ADR-020: Click-through tests of the window
+Status: accepted (2026-12-12)
+Context: The window's dialogs, menus, dropdowns, text fields and drag-and-drop were checked only
+through screenshots with development hooks; nobody had clicked them in an automated way.
+Decision: egui_kittest (a dev-dependency, egui's own testing library) runs the real `App` in a
+temporary HOME and finds controls by their accessible names, the way a screen reader does:
+it clicks, right-clicks, types, opens menus and drops files, then checks the app's state, its
+files and what it shows. Its accessibility check stays on: a control without an accessible
+name fails the tests. The first run found five (Max rows and Body limit, the status and
+method filters, the rule form's fields, the Config editor, the import path field), now named
+or linked to their visible labels. Export HAR asks `xdg-user-dir` with the app's HOME, so
+tests never write to the real Downloads folder.
+Consequences: Tests need no display (they run in CI). A control's visible text is part of
+what the tests look for: renaming a button means updating its test.

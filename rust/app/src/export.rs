@@ -393,8 +393,11 @@ pub fn har_files(dir: &Path) -> Vec<(PathBuf, SystemTime, u64)> {
 
 /// Where exports go: the desktop's Downloads folder, else HOME.
 pub fn downloads_dir(home: &Path) -> PathBuf {
+    // xdg-user-dir reads $HOME/.config/user-dirs.dirs: give it the app's HOME, not only the
+    // process's (they differ in tests, which must never write to the real Downloads).
     std::process::Command::new("xdg-user-dir")
         .arg("DOWNLOAD")
+        .env("HOME", home)
         .output()
         .ok()
         .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()))

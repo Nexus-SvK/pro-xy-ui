@@ -191,6 +191,12 @@ fn build(ex: &Exchange, width: usize, term: &str) -> Doc {
 }
 
 impl InspectorState {
+    /// The find bar's text, when it is open.
+    #[cfg(test)]
+    pub fn find_term(&self) -> Option<&str> {
+        self.find_open.then_some(self.term.as_str())
+    }
+
     /// Mirrors the list's search in Ctrl+F, so the request on view shows where it matched;
     /// closes the find bar when the search that opened it is cleared.
     pub fn follow_search(&mut self, before: &str, now: &str) {

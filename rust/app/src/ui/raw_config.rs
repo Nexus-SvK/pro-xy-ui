@@ -201,7 +201,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     .code_editor()
                     .desired_width(f32::INFINITY)
                     .desired_rows(30),
-            );
+            )
+            .accessible_name("Config (JSON)");
         });
     for line in &problems[..shown] {
         ui.add(egui::Label::new(egui::RichText::new(format!("⚠ {line}")).color(warn)).truncate())
