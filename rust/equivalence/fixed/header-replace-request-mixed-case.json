@@ -1,0 +1,26 @@
+{
+  "reason": "KNOWN-BUGS #1, fixed 2026-12-12: Node looked up the request header by the name as written in the config (\"X-Env\"), but its keys are lowercase, so it never matched. The header is now found whatever the case.",
+  "client": {
+    "status": 200,
+    "message": "OK",
+    "headers": {
+      "content-type": "text/plain"
+    },
+    "body": {
+      "text": "path /hello"
+    }
+  },
+  "target": [
+    {
+      "method": "GET",
+      "url": "/hello",
+      "headers": {
+        "host": "{target}",
+        "x-env": "test"
+      },
+      "body": {
+        "text": ""
+      }
+    }
+  ]
+}

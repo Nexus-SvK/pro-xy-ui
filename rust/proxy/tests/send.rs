@@ -149,3 +149,211 @@ async fn a_complete_body_with_a_length_is_not_reported_as_aborted() {
     }
     assert_eq!(end, Some((5, false)));
 }
+
+#[tokio::test]
+async fn header_replace_finds_a_request_header_whatever_the_case() {
+    // KNOWN-BUGS #1, fixed: "X-Env" in the config matches the request's x-env header.
+    let target = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = target.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let (mut s, _) = target.accept().await.unwrap();
+        let mut buf = vec![0; 4096];
+        let n = s.read(&mut buf).await.unwrap();
+        let req = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+        let envs: Vec<&str> = req.lines().filter(|l| l.starts_with("x-env:")).collect();
+        let body = envs.join(" | ");
+        let reply = format!(
+            "HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        s.write_all(reply.as_bytes()).await.unwrap();
+    });
+    let home = tempfile::tempdir().unwrap();
+    let config = Config::from_value(serde_json::json!({
+        "port": 1,
+        "plugins": ["pro-xy-header-replace"],
+        "pro-xy-header-replace": {"replaces": [{"urlPattern": ".*", "request": true, "header": "X-Env", "pattern": "prod", "replacement": "test"}]}
+    }))
+    .unwrap();
+    let proxy = Proxy::new(home.path(), config, false, None);
+    let sent = proxy
+        .send(
+            "GET",
+            &format!("http://127.0.0.1:{port}/"),
+            &[("X-Env".into(), "prod-1".into())],
+            Bytes::new(),
+            1024,
+        )
+        .await
+        .unwrap();
+    // One header, replaced (not the old value plus a second "X-Env").
+    assert_eq!(std::str::from_utf8(&sent.body).unwrap(), "x-env: test-1");
+}
+
+#[tokio::test]
+async fn header_replace_leaves_a_missing_request_header_alone() {
+    // KNOWN-BUGS #2 (header-replace), fixed: `^$` no longer adds a header the request lacks,
+    // while a header present with an empty value is still replaced.
+    let target = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = target.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        for _ in 0..2 {
+            let (mut s, _) = target.accept().await.unwrap();
+            let mut buf = vec![0; 4096];
+            let n = s.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+            let body: String = req
+                .lines()
+                .filter(|l| l.starts_with("x-none:"))
+                .collect::<Vec<_>>()
+                .join(" | ");
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            s.write_all(reply.as_bytes()).await.unwrap();
+        }
+    });
+    let home = tempfile::tempdir().unwrap();
+    let config = Config::from_value(serde_json::json!({
+        "port": 1,
+        "plugins": ["pro-xy-header-replace"],
+        "pro-xy-header-replace": {"replaces": [{"urlPattern": ".*", "request": true, "header": "x-none", "pattern": "^$", "replacement": "added"}]}
+    }))
+    .unwrap();
+    let proxy = Proxy::new(home.path(), config, false, None);
+    let url = format!("http://127.0.0.1:{port}/");
+    let missing = proxy
+        .send("GET", &url, &[], Bytes::new(), 1024)
+        .await
+        .unwrap();
+    assert_eq!(std::str::from_utf8(&missing.body).unwrap(), "");
+    let empty = proxy
+        .send(
+            "GET",
+            &url,
+            &[("x-none".into(), String::new())],
+            Bytes::new(),
+            1024,
+        )
+        .await
+        .unwrap();
+    assert_eq!(std::str::from_utf8(&empty.body).unwrap(), "x-none: added");
+}
+
+#[tokio::test]
+async fn cookie_replace_leaves_a_request_without_cookies_alone() {
+    // KNOWN-BUGS #2 (cookie-replace), fixed: `^$` no longer adds a cookie header the request
+    // lacks, while a cookie header present with an empty value is still replaced.
+    let target = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = target.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        for _ in 0..2 {
+            let (mut s, _) = target.accept().await.unwrap();
+            let mut buf = vec![0; 4096];
+            let n = s.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+            let body: String = req
+                .lines()
+                .filter(|l| l.starts_with("cookie:"))
+                .collect::<Vec<_>>()
+                .join(" | ");
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            s.write_all(reply.as_bytes()).await.unwrap();
+        }
+    });
+    let home = tempfile::tempdir().unwrap();
+    let config = Config::from_value(serde_json::json!({
+        "port": 1,
+        "plugins": ["pro-xy-cookie-replace"],
+        "pro-xy-cookie-replace": {"replaces": [{"urlPattern": ".*", "pattern": "^$", "replacement": "added=1"}]}
+    }))
+    .unwrap();
+    let proxy = Proxy::new(home.path(), config, false, None);
+    let url = format!("http://127.0.0.1:{port}/");
+    let missing = proxy
+        .send("GET", &url, &[], Bytes::new(), 1024)
+        .await
+        .unwrap();
+    assert_eq!(std::str::from_utf8(&missing.body).unwrap(), "");
+    let empty = proxy
+        .send(
+            "GET",
+            &url,
+            &[("cookie".into(), String::new())],
+            Bytes::new(),
+            1024,
+        )
+        .await
+        .unwrap();
+    assert_eq!(std::str::from_utf8(&empty.body).unwrap(), "cookie: added=1");
+}
+
+#[tokio::test]
+async fn a_rule_with_an_invalid_pattern_is_skipped_and_logged_once() {
+    // KNOWN-BUGS #3, fixed: the bad rule no longer turns requests into 502s; the rules after
+    // it still apply, and the warning is written once, not per request.
+    let target = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = target.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        for _ in 0..2 {
+            let (mut s, _) = target.accept().await.unwrap();
+            let mut buf = vec![0; 4096];
+            let n = s.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+            let body: String = req
+                .lines()
+                .filter(|l| l.starts_with("x-env:") || l.starts_with("cookie:"))
+                .collect::<Vec<_>>()
+                .join(" | ");
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            s.write_all(reply.as_bytes()).await.unwrap();
+        }
+    });
+    let home = tempfile::tempdir().unwrap();
+    let config = Config::from_value(serde_json::json!({
+        "port": 1,
+        "plugins": ["pro-xy-header-replace", "pro-xy-cookie-replace", "pro-xy-auto-responder"],
+        "pro-xy-header-replace": {"replaces": [
+            {"urlPattern": "([", "request": true, "header": "x-env", "pattern": "prod", "replacement": "bad"},
+            {"urlPattern": ".*", "request": true, "header": "x-env", "pattern": "(", "replacement": "bad"},
+            {"urlPattern": ".*", "request": true, "header": "x-env", "pattern": "prod", "replacement": "test"}
+        ]},
+        "pro-xy-cookie-replace": {"replaces": [
+            {"urlPattern": "([", "pattern": "s=1", "replacement": "s=bad"},
+            {"urlPattern": ".*", "pattern": "s=1", "replacement": "s=2"}
+        ]},
+        "pro-xy-auto-responder": {"responses": [{"urlPattern": "([", "target": "x.json"}]}
+    }))
+    .unwrap();
+    let proxy = Proxy::new(home.path(), config, false, None);
+    let url = format!("http://127.0.0.1:{port}/");
+    let headers = [
+        ("x-env".to_owned(), "prod".to_owned()),
+        ("cookie".to_owned(), "s=1".to_owned()),
+    ];
+    for _ in 0..2 {
+        let sent = proxy
+            .send("GET", &url, &headers, Bytes::new(), 1024)
+            .await
+            .unwrap();
+        assert_eq!(sent.status, 200);
+        assert_eq!(
+            std::str::from_utf8(&sent.body).unwrap(),
+            "x-env: test | cookie: s=2"
+        );
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let log = std::fs::read_to_string(home.path().join("pro-xy-logs").join("pro-xy.log")).unwrap();
+    let warnings: Vec<&str> = log
+        .lines()
+        .filter(|l| l.contains("Ignoring rule with invalid pattern"))
+        .collect();
+    assert_eq!(warnings.len(), 4, "{log}"); // "([" in each plugin, "(" in header-replace
+}

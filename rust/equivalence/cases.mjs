@@ -59,6 +59,7 @@ export const CASES = [
   // Cookie replace
   {name: "cookie-replace", config: {"pro-xy-cookie-replace": {disabled: false, replaces: [{urlPattern: ".*", pattern: "s=1", replacement: "s=99"}]}}, request: get("http://{target}/hello", {cookie: "s=1; t=s=1"})},
   {name: "cookie-replace-no-cookie", config: {"pro-xy-cookie-replace": {disabled: false, replaces: [{urlPattern: ".*", pattern: "^$", replacement: "added=1"}]}}, request: get("http://{target}/hello")},
+  {name: "cookie-replace-invalid-pattern-502", config: {"pro-xy-cookie-replace": {disabled: false, replaces: [{urlPattern: "([", pattern: "s=1", replacement: "s=2"}]}}, request: get("http://{target}/hello", {cookie: "s=1"})},
   {name: "cookie-replace-url-no-match", config: {"pro-xy-cookie-replace": {disabled: false, replaces: [{urlPattern: "nomatch", pattern: "s=1", replacement: "s=2"}]}}, request: get("http://{target}/hello", {cookie: "s=1"})},
 
   // Delay
@@ -73,6 +74,7 @@ export const CASES = [
   {name: "auto-method-mismatch", files: {"post.txt": "posted"}, config: {"pro-xy-auto-responder": {disabled: false, responses: [{urlPattern: "/form", method: "POST", target: "post.txt"}]}}, request: get("http://{target}/form")},
   {name: "auto-missing-file", config: {"pro-xy-auto-responder": {disabled: false, responses: [{urlPattern: "/json", target: "missing.json"}]}}, request: get("http://{target}/json")},
   {name: "auto-first-wins", files: {"one.txt": "one", "two.txt": "two"}, config: {"pro-xy-auto-responder": {disabled: false, responses: [{urlPattern: "/x", target: "one.txt", disabled: true}, {urlPattern: "/x", target: "two.txt"}, {urlPattern: ".*", target: "one.txt"}]}}, request: get("http://{target}/x")},
+  {name: "auto-invalid-pattern-502", config: {"pro-xy-auto-responder": {disabled: false, responses: [{urlPattern: "([", target: "x.json"}]}}, request: get("http://{target}/json")},
   {name: "auto-no-target-502", config: {"pro-xy-auto-responder": {disabled: false, responses: [{urlPattern: "/json"}]}}, request: get("http://{target}/json")},
   {name: "auto-disabled-section", files: {"one.txt": "one"}, config: {"pro-xy-auto-responder": {disabled: true, responses: [{urlPattern: ".*", target: "one.txt"}]}}, request: get("http://{target}/json")},
   {name: "auto-after-url-replace", files: {"r.txt": "replaced then answered"}, config: {...urlReplace([toTarget]), "pro-xy-auto-responder": {disabled: false, responses: [{urlPattern: "^http://127", target: "r.txt"}]}}, request: get("http://replace-me.test/json")},

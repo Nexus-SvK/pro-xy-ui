@@ -1,0 +1,25 @@
+{
+  "reason": "KNOWN-BUGS #3 (auto-responder), fixed 2026-12-12: Node threw on the invalid pattern and answered 502 to every matching request. The rule is now skipped and logged once, so the request passes through as when no rule matches (Node's recording of header-replace-url-no-match).",
+  "client": {
+    "status": 200,
+    "message": "OK",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "text": "{\"b\":1,\"a\":[1,2]}"
+    }
+  },
+  "target": [
+    {
+      "method": "GET",
+      "url": "/json",
+      "headers": {
+        "host": "{target}"
+      },
+      "body": {
+        "text": ""
+      }
+    }
+  ]
+}

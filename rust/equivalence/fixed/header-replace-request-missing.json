@@ -1,0 +1,25 @@
+{
+  "reason": "KNOWN-BUGS #2 (header-replace), fixed 2026-12-12: Node tested \"\" for a missing request header, so the pattern ^$ added \"x-none: added\". A missing header is now left alone.",
+  "client": {
+    "status": 200,
+    "message": "OK",
+    "headers": {
+      "content-type": "text/plain"
+    },
+    "body": {
+      "text": "path /hello"
+    }
+  },
+  "target": [
+    {
+      "method": "GET",
+      "url": "/hello",
+      "headers": {
+        "host": "{target}"
+      },
+      "body": {
+        "text": ""
+      }
+    }
+  ]
+}

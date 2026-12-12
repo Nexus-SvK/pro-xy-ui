@@ -116,6 +116,25 @@ impl Patterns {
     }
 }
 
+/// The compiled pattern, or None for an invalid one, which is logged once per plugin and
+/// pattern so the caller can skip its rule. Node's header-replace, cookie-replace and
+/// auto-responder threw instead and answered 502 (KNOWN-BUGS #3, fixed).
+pub fn pattern_or_skip(ctx: &Context, plugin: &str, source: &str) -> Option<JsRegex> {
+    match ctx.patterns.get(source) {
+        Ok(p) => Some(p),
+        Err(e) => {
+            if ctx.patterns.first_report(plugin, source) {
+                ctx.log(
+                    Level::Warn,
+                    plugin,
+                    format!("Ignoring rule with invalid pattern '{source}': {e}"),
+                );
+            }
+            None
+        }
+    }
+}
+
 /// Runs the plugin called `name`; unknown names do nothing (ADR-003).
 pub fn run(
     name: &str,

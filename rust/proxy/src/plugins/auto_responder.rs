@@ -1,13 +1,14 @@
-//! pro-xy-auto-responder 0.2.0 (npm), lib/proxyAutoResponder.js.
+//! pro-xy-auto-responder 0.2.0 (npm), lib/proxyAutoResponder.js, with one bug fixed
+//! (KNOWN-BUGS.md): a rule with an invalid URL pattern is skipped and logged once (Node
+//! answered 502 to every request).
 
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::{Context, Request, Response, Step, js_pattern, js_string};
+use super::{Context, Request, Response, Step, js_pattern, js_string, pattern_or_skip};
 use crate::config::{auto_respond_dir, truthy};
 use crate::headers::Value as H;
-use crate::jsregex::JsRegex;
 use crate::log::Level;
 
 pub const NAME: &str = "pro-xy-auto-responder";
@@ -72,8 +73,10 @@ pub fn exec(ctx: &Context, req: &mut Request, res: &mut Response) -> Result<Step
         {
             continue;
         }
-        let pattern = JsRegex::new(&js_pattern(get("urlPattern")))
-            .map_err(|e| format!("Invalid regular expression: {e}"))?;
+        // An invalid pattern skips the rule (Node threw and answered 502).
+        let Some(pattern) = pattern_or_skip(ctx, NAME, &js_pattern(get("urlPattern"))) else {
+            continue;
+        };
         if !pattern.test(&req.url) {
             continue;
         }

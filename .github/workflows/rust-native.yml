@@ -47,7 +47,7 @@ jobs:
           cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace
 
-      - name: Same HTTP behaviour as Node pro-xy (56 recorded cases)
+      - name: Same HTTP behaviour as Node pro-xy (58 recorded cases)
         working-directory: rust
         run: |
           cargo build -p pro-xy-native

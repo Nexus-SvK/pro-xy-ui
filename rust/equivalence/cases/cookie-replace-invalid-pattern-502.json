@@ -1,0 +1,11 @@
+{
+  "client": {
+    "status": 502,
+    "message": "Bad Gateway",
+    "headers": {},
+    "body": {
+      "any": true
+    }
+  },
+  "target": []
+}

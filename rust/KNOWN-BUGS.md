@@ -6,12 +6,24 @@ update its case.
 
 | # | Behaviour | Where | Case |
 | --- | --- | --- | --- |
-| 1 | header-replace looks up a **request** header by the name as written in the config, but Node's names are lowercase: `"header": "X-Env"` never matches. | `plugins/header_replace.rs` | `header-replace-request-mixed-case` |
-| 2 | header-replace and cookie-replace test an empty value too, so a pattern that matches `""` (like `^$`) **adds** the header or cookie. | `plugins/header_replace.rs`, `plugins/cookie_replace.rs` | `header-replace-request-missing`, `cookie-replace-no-cookie` |
-| 3 | An invalid pattern in header-replace, cookie-replace or auto-responder fails **every** matching request with a 502 (URL replace and delay 1.0 skip the rule and warn once instead). | the three plugins | `header-replace-invalid-pattern-502` |
 | 4 | An auto-responder rule without `"target"` fails matching requests with a 502. | `plugins/auto_responder.rs` | `auto-no-target-502` |
 
-Fixed: #5, pro-xy listening on every network interface (ADR-015, 2026-12-12).
+Fixed (each with the user's yes, as its own change):
+- #1, 2026-12-12: header-replace looked up a request header by the name as written in the
+  config, but Node's names are lowercase, so `"header": "X-Env"` never matched. Now found
+  whatever the case. Case `header-replace-request-mixed-case` is checked against
+  `equivalence/fixed/` instead of Node's recording.
+- #2, 2026-12-12: header-replace and cookie-replace tested a missing request header or
+  cookie header as `""`, so a pattern matching `""` (like `^$`) added it. A missing one is now
+  left alone; one present with an empty value is still tested. Cases
+  `header-replace-request-missing` and `cookie-replace-no-cookie` are checked against
+  `equivalence/fixed/`.
+- #3, 2026-12-12: an invalid pattern in header-replace, cookie-replace or auto-responder
+  answered 502 to every matching request. The rule is now skipped and a warning logged once,
+  as URL replace and delay already did; the other rules still apply. Cases
+  `header-replace-invalid-pattern-502`, `cookie-replace-invalid-pattern-502` and
+  `auto-invalid-pattern-502` keep Node's 502 in `cases/` and are checked against `fixed/`.
+- #5, 2026-12-12: pro-xy listened on every network interface (ADR-015).
 
 Not bugs, but differences from Node to know about:
 - The proxy listens on this machine only unless `"listenAll": true` (ADR-015).

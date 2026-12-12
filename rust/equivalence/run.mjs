@@ -2,9 +2,11 @@
 //   node run.mjs record                       -> cases/<name>.json from Node pro-xy
 //   node run.mjs check <binary> [--case name] -> compares <binary> --headless with them
 // What is compared and what is ignored: rust/DECISIONS.md, ADR-005.
+// A Node bug fixed in Rust (KNOWN-BUGS.md) keeps Node's recording in cases/ and the fixed
+// result, with its reason, in fixed/<name>.json; check compares against the fixed one.
 
 import {spawn} from "node:child_process";
-import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import os from "node:os";
@@ -153,8 +155,12 @@ if (mode === "record") {
   }
 } else if (mode === "check" && binary) {
   let failed = 0;
+  const intended = [];
   for (const c of cases) {
-    const golden = JSON.parse(readFileSync(path.join(here, "cases", `${c.name}.json`), "utf8"));
+    const fixedFile = path.join(here, "fixed", `${c.name}.json`);
+    const fixed = existsSync(fixedFile);
+    if (fixed) intended.push(c.name);
+    const golden = JSON.parse(readFileSync(fixed ? fixedFile : path.join(here, "cases", `${c.name}.json`), "utf8"));
     const r = await runCase(c, (home) => spawn(path.resolve(binary), ["--headless"], {env: {...process.env, HOME: home}, stdio: ["ignore", "ignore", "pipe"]}));
     const problems = [...diff(golden.client, r.client, "client"), ...diff(golden.target, r.target, "target")];
     if (!r.slowEnough) problems.push(`answered faster than the case's delay (${c.minMs} ms)`);
@@ -163,7 +169,8 @@ if (mode === "record") {
       console.log(`FAIL ${c.name}\n  ${problems.join("\n  ")}${r.stderr ? `\n  stderr: ${r.stderr.trim().slice(0, 300)}` : ""}`);
     }
   }
-  console.log(`${cases.length - failed}/${cases.length} cases match`);
+  const note = intended.length ? ` (${intended.length} against a fixed Node bug: ${intended.join(", ")})` : "";
+  console.log(`${cases.length - failed}/${cases.length} cases match${note}`);
   process.exit(failed ? 1 : 0);
 } else {
   console.error("usage: node run.mjs record | check <binary> [--case <name>]");

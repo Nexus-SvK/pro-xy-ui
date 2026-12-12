@@ -1,0 +1,25 @@
+{
+  "reason": "KNOWN-BUGS #2 (cookie-replace), fixed 2026-12-12: Node tested \"\" for a request without a cookie header, so the pattern ^$ added \"cookie: added=1\". A request without cookies is now left alone.",
+  "client": {
+    "status": 200,
+    "message": "OK",
+    "headers": {
+      "content-type": "text/plain"
+    },
+    "body": {
+      "text": "path /hello"
+    }
+  },
+  "target": [
+    {
+      "method": "GET",
+      "url": "/hello",
+      "headers": {
+        "host": "{target}"
+      },
+      "body": {
+        "text": ""
+      }
+    }
+  ]
+}
