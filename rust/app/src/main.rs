@@ -7,6 +7,7 @@ mod decode;
 mod export;
 mod png;
 mod remote;
+mod search;
 mod settings;
 mod store;
 mod ui;

@@ -190,6 +190,23 @@ fn build(ex: &Exchange, width: usize, term: &str) -> Doc {
     }
 }
 
+impl InspectorState {
+    /// Mirrors the list's search in Ctrl+F, so the request on view shows where it matched;
+    /// closes the find bar when the search that opened it is cleared.
+    pub fn follow_search(&mut self, before: &str, now: &str) {
+        let now = now.trim();
+        if !now.is_empty() {
+            self.find_open = true;
+            self.term = now.to_owned();
+            self.current = 0;
+            self.jump = true;
+        } else if self.find_open && self.term == before.trim() {
+            self.find_open = false;
+            self.term.clear();
+        }
+    }
+}
+
 fn find_bar(app: &mut App, ui: &mut egui::Ui, count: usize, more: bool) {
     ui.horizontal(|ui| {
         let edit = ui.add(
@@ -232,7 +249,7 @@ fn find_bar(app: &mut App, ui: &mut egui::Ui, count: usize, more: bool) {
             ));
         }
         if ui
-            .add_enabled(count > 0, egui::Button::new("↑"))
+            .add_enabled(count > 0, egui::Button::new("⬆"))
             .on_hover_text("Previous (Shift+Enter)")
             .clicked()
         {
@@ -240,7 +257,7 @@ fn find_bar(app: &mut App, ui: &mut egui::Ui, count: usize, more: bool) {
             app.inspector.jump = true;
         }
         if ui
-            .add_enabled(count > 0, egui::Button::new("↓"))
+            .add_enabled(count > 0, egui::Button::new("⬇"))
             .on_hover_text("Next (Enter)")
             .clicked()
         {
@@ -411,5 +428,20 @@ mod tests {
         assert_eq!(many.len(), MAX_MATCHES);
         let mut none = Vec::new();
         assert!(!find_all("café", "é", 1, &mut none) && none.len() == 1);
+    }
+
+    #[test]
+    fn follows_the_list_search_and_lets_go_when_it_is_cleared() {
+        let mut s = InspectorState::default();
+        s.follow_search("", "ord");
+        s.follow_search("ord", "ord-1");
+        assert!(s.find_open && s.term == "ord-1");
+        s.follow_search("ord-1", "");
+        assert!(!s.find_open && s.term.is_empty());
+        // A find the user typed in the inspector stays when the list search is cleared.
+        s.find_open = true;
+        s.term = "token".into();
+        s.follow_search("x", "");
+        assert!(s.find_open && s.term == "token");
     }
 }

@@ -593,7 +593,8 @@ impl App {
     /// Development hook: PRO_XY_SCREENSHOT=file.png saves one frame after PRO_XY_SCREENSHOT_MS
     /// (default 2500) and quits; PRO_XY_SCREENSHOT_SELECT=last selects the newest row first;
     /// PRO_XY_SCREENSHOT_OPEN=setup opens the Setup dialog at start; =compare compares the
-    /// first and last requests just before the screenshot; =import opens Import HAR.
+    /// first and last requests just before the screenshot; =import opens Import HAR;
+    /// PRO_XY_SCREENSHOT_SEARCH=text searches the list for it.
     fn screenshot(&mut self, ctx: &egui::Context) {
         let Some((path, started, taken)) = &mut self.screenshot else {
             return;
@@ -607,7 +608,15 @@ impl App {
             && elapsed > Duration::from_millis(wait.saturating_sub(400))
             && std::env::var("PRO_XY_SCREENSHOT_SELECT").as_deref() == Ok("last")
         {
-            self.selected = self.store.rows().back().map(|r| r.seq);
+            self.selected = self.list.last_visible_seq(&self.store);
+        }
+        if !*taken
+            && elapsed > Duration::from_millis(wait.saturating_sub(400))
+            && let Ok(term) = std::env::var("PRO_XY_SCREENSHOT_SEARCH")
+            && self.list.search != term
+        {
+            self.inspector.follow_search(&self.list.search, &term);
+            self.list.search = term;
         }
         if !*taken
             && self.compare.marked_seq().is_none()

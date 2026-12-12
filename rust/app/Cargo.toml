@@ -18,6 +18,7 @@ http-body-util = "0.1.5"
 hyper = { version = "1.13.1", features = ["client", "http1"] }
 hyper-util = { version = "0.1.22", features = ["tokio"] }
 pro-xy = { version = "0.6.0", path = "../proxy" }
+memchr = "2.8.4"
 regress = "0.12.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }

@@ -12,9 +12,14 @@ use crate::store::{BodyState, Exchange, header};
 pub struct ListState {
     filter: Option<Filter>,
     filtered: Vec<usize>,
-    filtered_key: (u64, String, bool, StatusFilter, String),
+    filtered_key: (u64, String, bool, StatusFilter, String, String),
     pub held_version: u64,
     scroll_to: Option<usize>,
+    /// Text to find in URLs, headers and bodies (not saved: a search is for now).
+    pub search: String,
+    /// The search the cache below is for, and whether each finished request (by seq)
+    /// matches it: finished requests don't change, so they are searched once.
+    search_cache: SearchCache,
 }
 
 /// The list's filters: the URL (a JavaScript regular expression, as in the Tauri app),
@@ -25,6 +30,16 @@ pub struct Filter {
     replaced_only: bool,
     status: StatusFilter,
     method: String,
+}
+
+impl ListState {
+    /// The newest request the list shows (after the filters and search).
+    pub fn last_visible_seq(&self, store: &crate::store::Store) -> Option<u64> {
+        self.filtered
+            .last()
+            .and_then(|&i| store.rows().get(i))
+            .map(|ex| ex.seq)
+    }
 }
 
 impl Filter {
@@ -65,6 +80,38 @@ impl Filter {
             }
         }
     }
+}
+
+type SearchCache = (String, std::collections::HashMap<u64, bool>);
+
+/// The positions of the rows that pass `filter` and contain `search`. A finished request's
+/// search result is kept in `cache`, so new traffic doesn't search every body again.
+fn visible_rows(
+    rows: &std::collections::VecDeque<Exchange>,
+    filter: &Filter,
+    search: &str,
+    cache: &mut SearchCache,
+) -> Vec<usize> {
+    let term = crate::search::Term::new(search);
+    if cache.0 != search {
+        *cache = (search.to_owned(), Default::default());
+    }
+    if cache.1.len() > 2 * rows.len() + 100 {
+        let kept: std::collections::HashSet<u64> = rows.iter().map(|ex| ex.seq).collect();
+        cache.1.retain(|seq, _| kept.contains(seq));
+    }
+    let mut found = |ex: &Exchange| match &term {
+        None => true,
+        Some(t) if ex.req.state == BodyState::Done && ex.res.state == BodyState::Done => {
+            *cache.1.entry(ex.seq).or_insert_with(|| t.in_exchange(ex))
+        }
+        Some(t) => t.in_exchange(ex),
+    };
+    rows.iter()
+        .enumerate()
+        .filter(|(_, ex)| filter.matches(ex) && found(ex))
+        .map(|(i, _)| i)
+        .collect()
 }
 
 /// What a click or a menu asked for; applied after the table is drawn.
@@ -392,6 +439,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         app.settings.replaced_only,
         app.settings.status_filter,
         app.settings.method_filter.clone(),
+        app.list.search.clone(),
     );
     if app.list.filtered_key != key || app.list.filter.is_none() {
         let filter = Filter::new(
@@ -400,14 +448,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             app.settings.status_filter,
             &app.settings.method_filter,
         );
-        app.list.filtered = app
-            .store
-            .rows()
-            .iter()
-            .enumerate()
-            .filter(|(_, ex)| filter.matches(ex))
-            .map(|(i, _)| i)
-            .collect();
+        app.list.filtered = visible_rows(
+            app.store.rows(),
+            &filter,
+            &app.list.search,
+            &mut app.list.search_cache,
+        );
         app.list.filter = Some(filter);
         app.list.filtered_key = key;
     }
@@ -707,6 +753,27 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui) {
             );
         }
     });
+    ui.horizontal(|ui| {
+        ui.label("Search");
+        let before = app.list.search.clone();
+        let r = ui.add(
+            egui::TextEdit::singleline(&mut app.list.search)
+                .hint_text("text in URLs, headers or bodies")
+                .desired_width((ui.available_width() - 40.0).max(120.0)),
+        );
+        if !app.list.search.is_empty()
+            && ui
+                .small_button("×")
+                .on_hover_text("Clear the search")
+                .clicked()
+        {
+            app.list.search.clear();
+        }
+        if r.changed() || app.list.search != before {
+            // The inspector highlights the same text in the request on view.
+            app.inspector.follow_search(&before, &app.list.search);
+        }
+    });
 }
 
 /// Saves the rows on view as HAR and says where.
@@ -791,5 +858,71 @@ mod tests {
         // With the URL pattern too.
         let both = Filter::new("/[35]$", false, StatusFilter::Any, "GET");
         assert_eq!(ids(&s, &both), ["3", "5"]);
+    }
+
+    #[test]
+    fn searches_bodies_and_headers_and_rechecks_unfinished_requests() {
+        let mut s = Store::new(10, 1 << 20, Arc::new(|| {}));
+        let mut add = |id: u64, header: &str, body: &str| {
+            s.apply(Event::Request {
+                id,
+                method: "GET".into(),
+                url: format!("http://a.test/{id}"),
+                orig_url: None,
+                headers: vec![("x-trace".into(), header.into())],
+                body: Bytes::new(),
+            });
+            s.apply(Event::Response {
+                id,
+                status: 200,
+                headers: vec![("content-type".into(), "application/json".into())],
+            });
+            s.apply(Event::Chunk {
+                id,
+                data: Bytes::from(body.to_owned()),
+            });
+        };
+        add(1, "t-1", r#"{"order":"ORD-42"}"#);
+        add(2, "t-2", r#"{"order":"ORD-7"}"#);
+        add(3, "abc-ord-42-x", "{}");
+        let settle = |s: &mut Store| {
+            for _ in 0..200 {
+                s.poll();
+                if s.rows().iter().all(|r| r.res.state != BodyState::Decoding) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        for id in [1, 2] {
+            s.apply(Event::End {
+                id,
+                bytes: 20,
+                aborted: false,
+            });
+        }
+        settle(&mut s);
+        let any = Filter::new("", false, StatusFilter::Any, "");
+        let mut cache = SearchCache::default();
+        // Request 3 matches by header; its body hasn't finished yet.
+        assert_eq!(visible_rows(s.rows(), &any, "ord-42", &mut cache), [0, 2]);
+        assert_eq!(cache.1.len(), 2, "only finished requests are cached");
+        // Request 2's body changes nothing; request 3 finishes and is checked again.
+        s.apply(Event::End {
+            id: 3,
+            bytes: 2,
+            aborted: false,
+        });
+        settle(&mut s);
+        assert_eq!(visible_rows(s.rows(), &any, "ord-42", &mut cache), [0, 2]);
+        assert_eq!(cache.1.len(), 3);
+        // A new term starts a new cache; with the status filter, both apply.
+        assert_eq!(visible_rows(s.rows(), &any, "\"ORD-7\"", &mut cache), [1]);
+        let none = Filter::new("", false, StatusFilter::Errors, "");
+        assert_eq!(
+            visible_rows(s.rows(), &none, "ord", &mut cache),
+            Vec::<usize>::new()
+        );
+        assert_eq!(visible_rows(s.rows(), &any, "", &mut cache), [0, 1, 2]);
     }
 }

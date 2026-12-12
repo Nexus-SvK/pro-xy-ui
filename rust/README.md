@@ -63,6 +63,11 @@ use the proxy keeps working. The list shows each tunnel's host and sizes but not
 and the plugins don't apply to it: URL replace and the auto responder work on `http://` only
 (ADR-016).
 
+**Search requests:** the Search field above the list shows only the requests that contain a
+text anywhere: URL, headers or bodies (as the inspector shows them), ignoring case. The inspector
+highlights it in the request on view. It works with the other filters, and it isn't remembered
+between runs.
+
 **Import HAR:** "Import HAR…" above the list adds the requests of a HAR file to the list: pick
 one of the `.har` files in your Downloads folder or type a path. You can also drop a `.har` file
 onto the window, or start with `pro-xy-native file.har`. Files from Export HAR and from browser
@@ -113,4 +118,4 @@ can't be watched remotely.
 
 **Development hook:** `PRO_XY_SCREENSHOT=shot.png` saves one frame after `PRO_XY_SCREENSHOT_MS`
 (default 2500) and quits; `PRO_XY_SCREENSHOT_SELECT=last` selects the newest request first; `PRO_XY_SCREENSHOT_OPEN=setup`
-opens the Setup dialog, `=compare` compares the first and last requests, and `=import` opens Import HAR.
+opens the Setup dialog, `=compare` compares the first and last requests, and `=import` opens Import HAR; `PRO_XY_SCREENSHOT_SEARCH=text` searches the list.
