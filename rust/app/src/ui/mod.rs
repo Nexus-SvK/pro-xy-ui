@@ -4,6 +4,7 @@
 mod compare;
 mod composer;
 mod config_lists;
+mod import;
 mod inspector;
 pub mod list;
 mod logs;
@@ -47,6 +48,7 @@ pub struct App {
     remote_form: Option<RemoteForm>,
     setup: setup::SetupState,
     compare: compare::CompareState,
+    import: import::ImportState,
 }
 
 pub struct RemoteView {
@@ -73,6 +75,7 @@ impl App {
         cc: &eframe::CreationContext<'_>,
         home: &Path,
         remote: Option<String>,
+        har_files: &[PathBuf],
     ) -> Result<Self, String> {
         let settings = Settings::load(home);
         let wake = wake_for(&cc.egui_ctx);
@@ -109,6 +112,9 @@ impl App {
             remote_form: None,
             // Development hook (see `screenshot`): PRO_XY_SCREENSHOT_OPEN=setup.
             compare: compare::CompareState::default(),
+            import: import::ImportState::opened(
+                std::env::var("PRO_XY_SCREENSHOT_OPEN").as_deref() == Ok("import"),
+            ),
             setup: setup::SetupState {
                 open: std::env::var("PRO_XY_SCREENSHOT_OPEN").as_deref() == Ok("setup"),
             },
@@ -119,6 +125,10 @@ impl App {
         if let Some(url) = remote {
             let token = std::env::var("PRO_XY_TOKEN").unwrap_or_default();
             app.connect_remote(&url, &token);
+        }
+        // HAR files named on the command line (`pro-xy-native file.har`).
+        for path in har_files {
+            import::import_and_tell(&mut app, path);
         }
         Ok(app)
     }
@@ -583,7 +593,7 @@ impl App {
     /// Development hook: PRO_XY_SCREENSHOT=file.png saves one frame after PRO_XY_SCREENSHOT_MS
     /// (default 2500) and quits; PRO_XY_SCREENSHOT_SELECT=last selects the newest row first;
     /// PRO_XY_SCREENSHOT_OPEN=setup opens the Setup dialog at start; =compare compares the
-    /// first and last requests just before the screenshot.
+    /// first and last requests just before the screenshot; =import opens Import HAR.
     fn screenshot(&mut self, ctx: &egui::Context) {
         let Some((path, started, taken)) = &mut self.screenshot else {
             return;
@@ -839,6 +849,8 @@ impl eframe::App for App {
         raw_config::dialogs(self, &ctx);
         setup::dialog(self, &ctx);
         compare::dialog(self, &ctx);
+        import::dialog(self, &ctx);
+        import::dropped(self, &ctx);
         self.window_title(&ctx);
         self.screenshot(&ctx);
         // Keep pulling events while the proxy runs and decodes finish.

@@ -96,7 +96,11 @@ fn build(ex: &Exchange, width: usize, term: &str) -> Doc {
     let res_head: Arc<str> = Arc::from(if ex.status.is_some() {
         response_head(ex)
     } else {
-        "Waiting for the response…".to_owned()
+        if ex.imported.is_some() {
+            "No response (imported)".to_owned()
+        } else {
+            "Waiting for the response…".to_owned()
+        }
     });
     let (res_body, res_kind) = if ex.status.is_some() {
         body_block(&ex.res, "(waiting for the response body…)")

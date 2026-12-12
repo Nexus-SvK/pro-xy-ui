@@ -21,7 +21,7 @@ fn home() -> Option<PathBuf> {
 }
 
 fn usage() -> &'static str {
-    "usage: pro-xy-native [--headless | --remote http://server:8000]\n\n  --headless       run only the proxy (no window), like the pro-xy command\n  --remote <url>   open the window watching a pro-xy on another machine\n                   (its token from the PRO_XY_TOKEN environment variable)\n\nConfig: ~/.pro-xyrc.json   Log: ~/pro-xy-logs/pro-xy.log"
+    "usage: pro-xy-native [--headless | --remote http://server:8000] [file.har…]\n\n  --headless       run only the proxy (no window), like the pro-xy command\n  --remote <url>   open the window watching a pro-xy on another machine\n                   (its token from the PRO_XY_TOKEN environment variable)\n  file.har         open the window with the requests of these HAR files\n\nConfig: ~/.pro-xyrc.json   Log: ~/pro-xy-logs/pro-xy.log"
 }
 
 fn main() -> ExitCode {
@@ -50,10 +50,18 @@ fn main() -> ExitCode {
         },
         None => None,
     };
-    window(&home, remote)
+    // Other arguments are HAR files to import (the value after --remote is its address).
+    let remote_at = args.iter().position(|a| a == "--remote");
+    let har_files: Vec<PathBuf> = args
+        .iter()
+        .enumerate()
+        .filter(|(i, a)| !a.starts_with("--") && remote_at.is_none_or(|r| *i != r + 1))
+        .map(|(_, a)| PathBuf::from(a))
+        .collect();
+    window(&home, remote, har_files)
 }
 
-fn window(home: &std::path::Path, remote: Option<String>) -> ExitCode {
+fn window(home: &std::path::Path, remote: Option<String>, har_files: Vec<PathBuf>) -> ExitCode {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("PRO-XY UI")
@@ -68,7 +76,7 @@ fn window(home: &std::path::Path, remote: Option<String>) -> ExitCode {
         "pro-xy-native",
         options,
         Box::new(move |cc| {
-            ui::App::new(cc, &home, remote)
+            ui::App::new(cc, &home, remote, &har_files)
                 .map(|app| Box::new(app) as Box<dyn eframe::App>)
                 .map_err(Into::into)
         }),

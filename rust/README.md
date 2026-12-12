@@ -63,6 +63,13 @@ use the proxy keeps working. The list shows each tunnel's host and sizes but not
 and the plugins don't apply to it: URL replace and the auto responder work on `http://` only
 (ADR-016).
 
+**Import HAR:** "Import HAR…" above the list adds the requests of a HAR file to the list: pick
+one of the `.har` files in your Downloads folder or type a path. You can also drop a `.har` file
+onto the window, or start with `pro-xy-native file.har`. Files from Export HAR and from browser
+DevTools both work (base64 bodies, requests without a response). Imported rows are marked 📥
+in the Flags column; a request that URL replace changed keeps its original URL when the file
+came from Export HAR.
+
 **Compare two responses:** right-click a request and choose "Mark for comparison", then
 right-click another and choose "Compare with marked request". A window shows the line diff of the
 two responses (status, headers, and the body as the inspector shows it, so JSON key order doesn't
@@ -106,4 +113,4 @@ can't be watched remotely.
 
 **Development hook:** `PRO_XY_SCREENSHOT=shot.png` saves one frame after `PRO_XY_SCREENSHOT_MS`
 (default 2500) and quits; `PRO_XY_SCREENSHOT_SELECT=last` selects the newest request first; `PRO_XY_SCREENSHOT_OPEN=setup`
-opens the Setup dialog, and `=compare` compares the first and last requests.
+opens the Setup dialog, `=compare` compares the first and last requests, and `=import` opens Import HAR.

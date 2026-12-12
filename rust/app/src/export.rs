@@ -164,7 +164,7 @@ fn entry(ex: &Exchange, now: SystemTime, now_instant: Instant) -> Option<Value> 
         request["postData"] = post;
     }
     if let Some(orig) = &ex.orig_url {
-        request["comment"] = format!("pro-xy URL replace; the client asked for {orig}").into();
+        request["comment"] = format!("{ORIG_URL_NOTE}{orig}").into();
     }
     let mut content = json!({
         "size": ex.res.sent_text().map_or(ex.res.bytes, |t| t.len() as u64),
@@ -218,6 +218,177 @@ pub fn har<'a>(rows: impl IntoIterator<Item = &'a Exchange>) -> (Value, usize) {
         "entries": entries,
     }});
     (doc, skipped)
+}
+
+/// One request read from a HAR file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Imported {
+    pub method: String,
+    pub url: String,
+    pub orig_url: Option<String>,
+    pub req_headers: Vec<(String, String)>,
+    pub req_body: Vec<u8>,
+    pub req_size: u64,
+    pub status: Option<u16>,
+    pub res_headers: Vec<(String, String)>,
+    /// None when the file has no response body text.
+    pub res_body: Option<Vec<u8>>,
+    pub res_size: u64,
+    pub time_ms: f64,
+}
+
+/// What pro-xy's export writes in a request's comment when URL replace changed it.
+const ORIG_URL_NOTE: &str = "pro-xy URL replace; the client asked for ";
+
+fn name_value_list(v: &Value) -> Vec<(String, String)> {
+    v.as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(|h| {
+                    Some((
+                        h.get("name")?.as_str()?.to_owned(),
+                        h.get("value")?.as_str()?.to_owned(),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Standard base64 (with or without padding); None if it isn't.
+fn base64(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for c in text.bytes().filter(|c| !c.is_ascii_whitespace()) {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            b'=' => break,
+            _ => return None,
+        };
+        acc = (acc << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
+fn size(v: Option<&Value>, fallback: usize) -> u64 {
+    v.and_then(Value::as_i64)
+        .filter(|&n| n >= 0)
+        .map_or(fallback as u64, |n| (n as u64).max(fallback as u64))
+}
+
+fn entry_of(e: &Value) -> Option<Imported> {
+    let req = e.get("request")?;
+    let res = e.get("response")?;
+    let method = req.get("method")?.as_str()?.to_owned();
+    let url = req.get("url")?.as_str()?.to_owned();
+    let orig_url = req
+        .get("comment")
+        .and_then(Value::as_str)
+        .and_then(|c| c.strip_prefix(ORIG_URL_NOTE))
+        .map(str::to_owned);
+    let req_body = req
+        .get("postData")
+        .and_then(|p| p.get("text"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .as_bytes()
+        .to_vec();
+    let req_size = size(req.get("bodySize"), req_body.len());
+    // HAR writes 0 for "no response" (a blocked or failed request).
+    let status = res
+        .get("status")
+        .and_then(Value::as_u64)
+        .and_then(|s| u16::try_from(s).ok())
+        .filter(|&s| s > 0);
+    let content = res.get("content");
+    let res_body = content
+        .and_then(|c| c.get("text"))
+        .and_then(Value::as_str)
+        .map(|t| {
+            if content
+                .and_then(|c| c.get("encoding"))
+                .and_then(Value::as_str)
+                == Some("base64")
+            {
+                base64(t).unwrap_or_else(|| t.as_bytes().to_vec())
+            } else {
+                t.as_bytes().to_vec()
+            }
+        });
+    let res_size = size(
+        res.get("bodySize")
+            .filter(|v| v.as_i64().is_some_and(|n| n >= 0))
+            .or_else(|| content.and_then(|c| c.get("size"))),
+        res_body.as_ref().map_or(0, Vec::len),
+    );
+    Some(Imported {
+        method,
+        url,
+        orig_url,
+        req_headers: name_value_list(req.get("headers").unwrap_or(&Value::Null)),
+        req_body,
+        req_size,
+        status,
+        res_headers: name_value_list(res.get("headers").unwrap_or(&Value::Null)),
+        res_body,
+        res_size,
+        time_ms: e
+            .get("time")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0)
+            .max(0.0),
+    })
+}
+
+/// The requests of a HAR file, and how many entries could not be read.
+pub fn parse_har(text: &str) -> Result<(Vec<Imported>, usize), String> {
+    let doc: Value = serde_json::from_str(text)
+        .map_err(|e| format!("This is not a HAR file (not JSON: {e})"))?;
+    let entries = doc
+        .get("log")
+        .and_then(|l| l.get("entries"))
+        .and_then(Value::as_array)
+        .ok_or("This is not a HAR file: it has no log.entries")?;
+    let mut out = Vec::new();
+    let mut skipped = 0;
+    for e in entries {
+        match entry_of(e) {
+            Some(i) => out.push(i),
+            None => skipped += 1,
+        }
+    }
+    Ok((out, skipped))
+}
+
+/// HAR files in `dir`, newest first.
+pub fn har_files(dir: &Path) -> Vec<(PathBuf, SystemTime, u64)> {
+    let mut out: Vec<(PathBuf, SystemTime, u64)> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.filter_map(Result::ok)
+                .filter(|e| {
+                    e.path()
+                        .extension()
+                        .is_some_and(|x| x.eq_ignore_ascii_case("har"))
+                })
+                .filter_map(|e| {
+                    let m = e.metadata().ok()?;
+                    m.is_file()
+                        .then(|| (e.path(), m.modified().unwrap_or(UNIX_EPOCH), m.len()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort_by_key(|f| std::cmp::Reverse(f.1));
+    out
 }
 
 /// Where exports go: the desktop's Downloads folder, else HOME.
@@ -469,5 +640,68 @@ mod tests {
             "hi"
         );
         assert!(save_har(&dir.path().join("missing"), [&ok]).is_err());
+    }
+
+    #[test]
+    fn reads_back_what_it_exports() {
+        let ex = exchange(
+            "POST",
+            "http://localhost:3000/items?a=1",
+            Some("https://api.test/items?a=1"),
+            &[("content-type", "application/json"), ("x-a", "1")],
+            r#"{"b":2,"a":1}"#,
+            201,
+            r#"{"ok":true}"#,
+        );
+        let (doc, _) = har([&ex]);
+        let (entries, skipped) = parse_har(&doc.to_string()).unwrap();
+        assert_eq!(skipped, 0);
+        let e = &entries[0];
+        assert_eq!(
+            (e.method.as_str(), e.url.as_str()),
+            ("POST", ex.url.as_str())
+        );
+        assert_eq!(e.orig_url.as_deref(), Some("https://api.test/items?a=1"));
+        assert_eq!(e.req_body, br#"{"b":2,"a":1}"#);
+        assert_eq!(e.status, Some(201));
+        assert_eq!(e.res_body.as_deref(), Some(&br#"{"ok":true}"#[..]));
+        assert_eq!(e.req_headers, ex.req_headers);
+    }
+
+    #[test]
+    fn reads_browser_har_files() {
+        // As Chrome and Firefox write them: base64 bodies, status 0 for blocked requests,
+        // -1 sizes, entries that aren't requests.
+        let text = r#"{"log": {"version": "1.2", "entries": [
+            {"startedDateTime": "2026-12-12T08:00:00.000Z", "time": 12.5,
+             "request": {"method": "GET", "url": "https://a.test/img.png", "headers": [{"name": "accept", "value": "image/*"}], "bodySize": 0},
+             "response": {"status": 200, "headers": [{"name": "content-type", "value": "image/png"}],
+                          "content": {"size": 4, "mimeType": "image/png", "text": "iVBORw==", "encoding": "base64"}, "bodySize": -1}},
+            {"request": {"method": "GET", "url": "https://blocked.test/"},
+             "response": {"status": 0, "content": {"size": 0}}},
+            {"note": "not an entry"}
+        ]}}"#;
+        let (entries, skipped) = parse_har(text).unwrap();
+        assert_eq!((entries.len(), skipped), (2, 1));
+        assert_eq!(
+            entries[0].res_body.as_deref(),
+            Some(&[0x89, b'P', b'N', b'G'][..])
+        );
+        assert_eq!((entries[0].res_size, entries[0].time_ms), (4, 12.5));
+        assert_eq!(entries[1].status, None);
+        assert!(parse_har("{}").unwrap_err().contains("no log.entries"));
+        assert!(
+            parse_har("<html>")
+                .unwrap_err()
+                .starts_with("This is not a HAR file")
+        );
+    }
+
+    #[test]
+    fn decodes_base64() {
+        assert_eq!(base64("aGVsbG8=").unwrap(), b"hello");
+        assert_eq!(base64("aGVsbG8").unwrap(), b"hello");
+        assert_eq!(base64("aGVs\nbG8=").unwrap(), b"hello");
+        assert_eq!(base64("a*b"), None);
     }
 }

@@ -87,6 +87,8 @@ pub struct Exchange {
     pub res: Body,
     pub started: Instant,
     pub finished: Option<Instant>,
+    /// The HAR file this request was imported from; None for captured traffic.
+    pub imported: Option<Arc<str>>,
 }
 
 pub fn header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
@@ -224,6 +226,63 @@ impl Store {
         self.version += 1;
     }
 
+    /// Adds a request read from a HAR file `source`, finished as recorded there. Imports
+    /// are not counted as received and ignore the pause.
+    pub fn import(&mut self, e: crate::export::Imported, source: &Arc<str>) {
+        self.version += 1;
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        let (host, path) = if e.method == "CONNECT" {
+            (e.url.clone(), TUNNEL_PATH.to_owned())
+        } else {
+            split_url(&e.url)
+        };
+        let started = Instant::now();
+        let keep = |body: &[u8], limit: usize| body[..body.len().min(limit)].to_vec();
+        let mut req = Body::new();
+        let req_raw = keep(&e.req_body, self.body_limit);
+        req.bytes = e.req_size.max(e.req_body.len() as u64);
+        req.cut = (req_raw.len() as u64) < req.bytes && !e.req_body.is_empty();
+        let mut res = Body::new();
+        let res_raw = e
+            .res_body
+            .as_deref()
+            .map(|b| keep(b, self.body_limit))
+            .unwrap_or_default();
+        res.bytes = e
+            .res_size
+            .max(e.res_body.as_ref().map_or(0, |b| b.len() as u64));
+        res.cut = e.res_body.as_ref().is_some_and(|b| res_raw.len() < b.len());
+        if e.status.is_none() {
+            res.flags.push("[no response in the HAR file]".to_owned());
+        } else if e.res_body.is_none() && res.bytes > 0 {
+            res.flags.push(format!(
+                "[the HAR file has no body text for these {} bytes]",
+                group_thousands(res.bytes as usize)
+            ));
+        }
+        self.rows.push_back(Exchange {
+            seq,
+            method: e.method,
+            url: e.url,
+            orig_url: e.orig_url,
+            host,
+            path,
+            content_type: media_type(&e.res_headers),
+            req_headers: e.req_headers,
+            status: e.status,
+            res_headers: e.res_headers,
+            req,
+            res,
+            started,
+            finished: Some(started + std::time::Duration::from_secs_f64(e.time_ms / 1000.0)),
+            imported: Some(source.clone()),
+        });
+        self.trim();
+        self.finish_body(seq, Side::Request, req_raw);
+        self.finish_body(seq, Side::Response, res_raw);
+    }
+
     pub fn paused(&self) -> bool {
         self.paused
     }
@@ -324,6 +383,7 @@ impl Store {
                     res: Body::new(),
                     started: Instant::now(),
                     finished: None,
+                    imported: None,
                 });
                 self.live.insert(id, seq);
                 self.received += 1;
@@ -390,7 +450,10 @@ impl Store {
         };
         let media_type = media_type(headers);
         let charset = charset(headers);
-        let encoding = header(headers, "content-encoding").map(str::to_owned);
+        // A HAR file holds bodies already decoded, whatever content-encoding says.
+        let encoding = header(headers, "content-encoding")
+            .filter(|_| ex.imported.is_none())
+            .map(str::to_owned);
         let body = match side {
             Side::Request => &mut ex.req,
             Side::Response => &mut ex.res,
@@ -671,5 +734,58 @@ mod tests {
         // A new pause counts from zero.
         s.set_paused(true);
         assert_eq!(s.skipped, 0);
+    }
+
+    #[test]
+    fn imports_a_finished_request_without_decoding_it_again() {
+        let mut s = store(10);
+        s.set_paused(true); // imports ignore the pause
+        let entry = crate::export::Imported {
+            method: "GET".into(),
+            url: "http://a.test/x?y=1".into(),
+            orig_url: None,
+            req_headers: vec![],
+            req_body: vec![],
+            req_size: 0,
+            status: Some(200),
+            // Already decoded in the file, though the header still says gzip.
+            res_headers: vec![
+                ("content-type".into(), "application/json".into()),
+                ("content-encoding".into(), "gzip".into()),
+            ],
+            res_body: Some(br#"{"b":1,"a":2}"#.to_vec()),
+            res_size: 40,
+            time_ms: 250.0,
+        };
+        s.import(entry.clone(), &Arc::from("x.har"));
+        s.import(
+            crate::export::Imported {
+                status: None,
+                res_body: None,
+                ..entry
+            },
+            &Arc::from("x.har"),
+        );
+        for _ in 0..200 {
+            s.poll();
+            if s.rows().iter().all(|r| r.res.state == BodyState::Done) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let ex = &s.rows()[0];
+        assert_eq!((ex.host.as_str(), ex.path.as_str()), ("a.test", "/x?y=1"));
+        assert_eq!(
+            ex.res.text.as_deref(),
+            Some("{\n  \"a\": 2,\n  \"b\": 1\n}")
+        );
+        assert_eq!(ex.res.bytes, 40);
+        assert_eq!(
+            ex.finished.unwrap().duration_since(ex.started).as_millis(),
+            250
+        );
+        assert_eq!(ex.imported.as_deref(), Some("x.har"));
+        assert_eq!(s.rows()[1].res.flags, ["[no response in the HAR file]"]);
+        assert_eq!((s.received, s.skipped), (0, 0));
     }
 }

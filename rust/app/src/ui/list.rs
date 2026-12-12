@@ -112,6 +112,9 @@ pub fn flags(ex: &Exchange) -> Vec<(&'static str, String)> {
     if let Some(a) = header(&ex.res_headers, "x-pro-xy-auto-response") {
         out.push(("↩", format!("Auto responded: {a}")));
     }
+    if let Some(file) = &ex.imported {
+        out.push(("📥", format!("Imported from {file}")));
+    }
     if ex.res.cut || ex.req.cut {
         out.push(("✂", "Body cut: only its start is shown".to_owned()));
     }
@@ -121,7 +124,11 @@ pub fn flags(ex: &Exchange) -> Vec<(&'static str, String)> {
 fn cell(ex: &Exchange, column: usize) -> String {
     match column {
         0 => ex.method.clone(),
-        1 => ex.status.map_or("…".to_owned(), |s| s.to_string()),
+        1 => match (ex.status, &ex.imported) {
+            (Some(s), _) => s.to_string(),
+            (None, Some(_)) => "none".to_owned(),
+            (None, None) => "…".to_owned(),
+        },
         2 => ex.host.clone(),
         3 => ex.path.clone(),
         4 => ex.content_type.clone(),
@@ -607,6 +614,13 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui) {
             .clicked()
         {
             export_har(app);
+        }
+        if ui
+            .button("Import HAR…")
+            .on_hover_text("Add the requests of a HAR file to the list")
+            .clicked()
+        {
+            app.import.open = true;
         }
     });
     ui.horizontal(|ui| {
