@@ -1,14 +1,14 @@
-# Known bugs kept from pro-xy and its plugins
+# Known bugs from pro-xy and its plugins
 
-The Rust proxy keeps these on purpose: a port keeps behaviour (DECISIONS.md, ADR-005), and
-each is pinned by a recorded case. Fix one only with the user's yes, as its own change, and
-update its case.
+The Rust port first kept these on purpose: a port keeps behaviour (DECISIONS.md, ADR-005),
+and each is pinned by a recorded case. All are now fixed, each with the user's yes. A fixed
+case keeps Node's recording in `equivalence/cases/` and is checked against
+`equivalence/fixed/` (equivalence/README.md). A new Node bug found later goes in a table here
+and is kept until the user says to fix it.
 
-| # | Behaviour | Where | Case |
-| --- | --- | --- | --- |
-| 4 | An auto-responder rule without `"target"` fails matching requests with a 502. | `plugins/auto_responder.rs` | `auto-no-target-502` |
+None are kept now.
 
-Fixed (each with the user's yes, as its own change):
+Fixed:
 - #1, 2026-12-12: header-replace looked up a request header by the name as written in the
   config, but Node's names are lowercase, so `"header": "X-Env"` never matched. Now found
   whatever the case. Case `header-replace-request-mixed-case` is checked against
@@ -23,6 +23,9 @@ Fixed (each with the user's yes, as its own change):
   as URL replace and delay already did; the other rules still apply. Cases
   `header-replace-invalid-pattern-502`, `cookie-replace-invalid-pattern-502` and
   `auto-invalid-pattern-502` keep Node's 502 in `cases/` and are checked against `fixed/`.
+- #4, 2026-12-12: an auto-responder rule without a string `"target"` answered 502 to every
+  matching request. It is now skipped and a warning logged once (per URL pattern); the rules
+  after it still apply. Case `auto-no-target-502` is checked against `fixed/`.
 - #5, 2026-12-12: pro-xy listened on every network interface (ADR-015).
 
 Not bugs, but differences from Node to know about:

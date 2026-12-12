@@ -357,3 +357,38 @@ async fn a_rule_with_an_invalid_pattern_is_skipped_and_logged_once() {
         .collect();
     assert_eq!(warnings.len(), 4, "{log}"); // "([" in each plugin, "(" in header-replace
 }
+
+#[tokio::test]
+async fn an_auto_response_without_a_target_is_skipped_and_logged_once() {
+    // KNOWN-BUGS #4, fixed: no 502; the next rule answers, and the warning is written once.
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join(".auto-respond");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ok.json"), "{\"ok\":true}").unwrap();
+    let config = Config::from_value(serde_json::json!({
+        "port": 1,
+        "plugins": ["pro-xy-auto-responder"],
+        "pro-xy-auto-responder": {"responses": [
+            {"urlPattern": "/json"},
+            {"urlPattern": "/json", "target": 5},
+            {"urlPattern": "/json", "target": "ok.json"}
+        ]}
+    }))
+    .unwrap();
+    let proxy = Proxy::new(home.path(), config, false, None);
+    for _ in 0..2 {
+        let sent = proxy
+            .send("GET", "http://api.test/json", &[], Bytes::new(), 1024)
+            .await
+            .unwrap();
+        assert_eq!(sent.status, 200);
+        assert_eq!(std::str::from_utf8(&sent.body).unwrap(), "{\"ok\":true}");
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let log = std::fs::read_to_string(home.path().join("pro-xy-logs").join("pro-xy.log")).unwrap();
+    let warnings = log
+        .lines()
+        .filter(|l| l.contains("Ignoring auto response without a \"target\""))
+        .count();
+    assert_eq!(warnings, 1, "{log}"); // both bad rules share the urlPattern
+}

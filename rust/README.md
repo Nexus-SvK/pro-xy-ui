@@ -17,11 +17,12 @@ window rewritten in egui, in one process. No Node.js, no WebKit, no socket in be
 | pro-xy-native `--headless` | 4 MB | 6 MB |
 
 **Behaviour:** the proxy matches Node pro-xy on 58 recorded cases (`equivalence/`), plugin bugs
-included ([KNOWN-BUGS.md](KNOWN-BUGS.md)). Deliberate differences: it listens on this machine only
-by default, it tunnels HTTPS (below), and four plugin bugs are fixed: header-replace finds request
-headers whatever the case of the name in the config; neither header-replace nor cookie-replace
-adds a missing header or cookie for a pattern like `^$`; and a rule with an invalid regular
-expression is skipped with a warning instead of answering 502 (KNOWN-BUGS.md).
+included at first ([KNOWN-BUGS.md](KNOWN-BUGS.md)). Deliberate differences: it listens on this machine only
+by default, it tunnels HTTPS (below), and every plugin bug kept from Node is fixed: header-replace finds
+request headers whatever the case of the name in the config; neither header-replace nor
+cookie-replace adds a missing header or cookie for a pattern like `^$`; and a rule with an
+invalid regular expression, or an auto response without a `"target"`, is skipped with a
+warning instead of answering 502 (KNOWN-BUGS.md).
 
 | Folder | What |
 | --- | --- |

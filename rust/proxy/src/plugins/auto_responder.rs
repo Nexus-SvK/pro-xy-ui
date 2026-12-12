@@ -1,6 +1,6 @@
-//! pro-xy-auto-responder 0.2.0 (npm), lib/proxyAutoResponder.js, with one bug fixed
-//! (KNOWN-BUGS.md): a rule with an invalid URL pattern is skipped and logged once (Node
-//! answered 502 to every request).
+//! pro-xy-auto-responder 0.2.0 (npm), lib/proxyAutoResponder.js, with two bugs fixed
+//! (KNOWN-BUGS.md): a rule with an invalid URL pattern, or without a "target", is skipped and
+//! logged once (Node answered 502 to every matching request).
 
 use std::path::{Path, PathBuf};
 
@@ -80,15 +80,25 @@ pub fn exec(ctx: &Context, req: &mut Request, res: &mut Response) -> Result<Step
         if !pattern.test(&req.url) {
             continue;
         }
-        // `path.isAbsolute(target)` throws on a missing target: a 502, as in Node.
-        let target = match get("target") {
-            Some(Value::String(t)) => t.clone(),
-            _ => {
-                return Err(
-                    "The \"path\" argument must be of type string. Received undefined".to_owned(),
+        // A rule without a string "target" is skipped and logged once. (Node's
+        // `path.isAbsolute(target)` threw, answering 502: KNOWN-BUGS #4, fixed.)
+        let Some(Value::String(target)) = get("target") else {
+            let url_pattern = js_pattern(get("urlPattern"));
+            if ctx
+                .patterns
+                .first_report(NAME, &format!("no target: {url_pattern}"))
+            {
+                ctx.log(
+                    Level::Warn,
+                    NAME,
+                    format!(
+                        "Ignoring auto response without a \"target\" (urlPattern '{url_pattern}')"
+                    ),
                 );
             }
+            continue;
         };
+        let target = target.clone();
         let Some(file) = file_location(ctx, &target) else {
             continue;
         };

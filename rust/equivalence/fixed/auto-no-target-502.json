@@ -1,0 +1,25 @@
+{
+  "reason": "KNOWN-BUGS #4, fixed 2026-12-12: Node threw on an auto response without \"target\" and answered 502. The rule is now skipped and logged once, so the request passes through as when no rule matches (Node's recording of header-replace-url-no-match, the same GET /json).",
+  "client": {
+    "status": 200,
+    "message": "OK",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "text": "{\"b\":1,\"a\":[1,2]}"
+    }
+  },
+  "target": [
+    {
+      "method": "GET",
+      "url": "/json",
+      "headers": {
+        "host": "{target}"
+      },
+      "body": {
+        "text": ""
+      }
+    }
+  ]
+}
